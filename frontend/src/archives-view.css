@@ -58,17 +58,65 @@
 .archives-view__list > li {
   padding: 12px 8px;
   border-bottom: 1px solid var(--border, #e1e6eb);
+  flex-wrap: wrap;
 }
 
-.archives-view__list > li > div {
+.archives-view__item {
   display: grid;
+  flex: 1 1 140px;
   min-width: 0;
   gap: 4px;
   overflow-wrap: anywhere;
 }
 
-.archives-view__list > li > :last-child {
-  flex-shrink: 0;
+.archives-view__metadata,
+.archives-view__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.archives-view__actions {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.archives-view__merge {
+  display: grid;
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #e1e6eb);
+}
+
+.archives-view__merge .field-stack {
+  width: min(100%, 480px);
+  min-width: 0;
+}
+
+.archives-view__merge select {
+  width: 100%;
+  min-height: 44px;
+}
+
+.archives-view__merge p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.archives-view__retained {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .archives-view__merge select {
+    font-size: 16px;
+  }
 }
 
 .archives-view__duplicate {

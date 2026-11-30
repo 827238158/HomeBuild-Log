@@ -43,6 +43,7 @@ from .domain import (
     RECORD_CREATE_ADAPTER,
     _canonical_relation_ids,
     _create_record_in_session,
+    _lock_archive_write,
     _record_json,
     log_audit,
 )
@@ -573,6 +574,8 @@ def get_latest_candidate_bundle(
 
 
 def _load_current_bundle(db: Session, bundle_id: str, expected_version: int) -> CandidateBundle:
+    # 档案合并可能更新候选引用，先取得写锁再核对候选包版本。
+    _lock_archive_write(db)
     bundle = db.get(CandidateBundle, bundle_id)
     if bundle is None:
         raise HTTPException(status_code=404, detail="候选包不存在。")

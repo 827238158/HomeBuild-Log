@@ -56,6 +56,26 @@ def test_topic_crud_archive_and_idempotent_membership() -> None:
     assert client.get(route).status_code == 401
 
 
+def test_topic_duplicate_returns_normalized_matches_for_create_and_rename() -> None:
+    client = _client()
+    existing = _topic(client, "ＡＢ　开关")
+    another = _topic(client, "照明")
+    archived = client.patch(f"/api/v1/topics/{existing['id']}", json={"status": "archived"})
+    assert archived.status_code == 200, archived.text
+
+    submitted = {"name": "ab  开关"}
+    for result in (
+        client.post("/api/v1/topics", json=submitted),
+        client.patch(f"/api/v1/topics/{another['id']}", json=submitted),
+    ):
+        assert result.status_code == 409, result.text
+        detail = result.json()["detail"]
+        assert detail["code"] == "topic_duplicate"
+        assert [(item["id"], item["status"]) for item in detail["matches"]] == [
+            (existing["id"], "archived"),
+        ]
+
+
 def test_topic_ids_validation_transaction_and_clear() -> None:
     client = _client()
     topic = _topic(client)

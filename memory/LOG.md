@@ -90,3 +90,5 @@
 - 2026-10-23：Ubuntu Docker 服务更新至 `ce0326050dcc`。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:ce0326050dcc`，无数据库迁移，未创建数据恢复点。新容器 healthy，SQLite 完整性 `ok`、revision `0022_add_due_date_and_record_version`、35 张业务表以及 `192.168.1.17` 的 HTTP/HTTPS 健康接口均通过；Caddy 保留运行，Mihomo inactive，临时 bundle 和构建日志已清理。
 
 - 2026-10-30：Ubuntu Docker 服务更新至 `964de452f8e3`。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:964de452f8e3`。本次含 `0023_add_ledger_refund_links` 迁移，按小主既有决定未创建恢复备份；迁移仅为 `ledger_details` 增加可空退款归属字段、外键和索引，未推测或改写历史退款。新容器 healthy，SQLite 完整性 `ok`、revision 为0023、字段与索引均存在，35张业务表及 `192.168.1.17` 的 HTTP/HTTPS 健康接口通过；Caddy 保留运行，Mihomo inactive，临时 bundle 和构建日志已清理。
+
+- 2026-11-09：Ubuntu Docker 服务更新至 `c58a042cc7f1`（装修档案管理与表单就地新增）。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:c58a042cc7f1`。本次无 Alembic 迁移，按小主既有决定未创建恢复点；仅重建 app，Caddy 与 HTTPS 证书卷保留。新容器 healthy，SQLite 完整性 `ok`、revision `0023_add_ledger_refund_links`，`192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200；Mihomo 未启动且最终 inactive，临时 bundle 和构建日志已清理。

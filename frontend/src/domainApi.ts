@@ -501,6 +501,11 @@ export const createEntity = (type: EntityType, payload: Record<string, unknown>)
   })
 export const deleteEntity = (type: EntityType, id: string) =>
   requestJson<void>(`${API_BASE}/${type}/${id}`, { method: 'DELETE' })
+export const mergeArchive = (type: EntityType | 'spaces', sourceId: string, targetId: string) =>
+  requestJson<{ item: NamedEntity; moved_record_count: number }>(`${API_BASE}/archives/${type}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ source_id: sourceId, target_id: targetId }),
+  })
 
 export const listRelations = (recordId?: string) =>
   requestJson<RecordRelation[]>(

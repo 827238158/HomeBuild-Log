@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from './topicsApi'
 import * as domain from './domainApi'
 import { TopicsView } from './TopicsView'
 import { TopicSelect } from './TopicSelect'
 import { confirmNavigation } from './navigationGuard'
+import { HttpError } from './http'
 
 vi.mock('./topicsApi', () => ({ listTopics: vi.fn(), getTopic: vi.fn(), createTopic: vi.fn(), updateTopic: vi.fn(), getTopicOverview: vi.fn(), getTopicActivities: vi.fn(), linkTopicRecord: vi.fn(), unlinkTopicRecord: vi.fn(), linkTopicPitfall: vi.fn(), unlinkTopicPitfall: vi.fn() }))
 vi.mock('./domainApi', () => ({ listRecords: vi.fn(), listPitfalls: vi.fn() }))
@@ -171,6 +173,44 @@ describe('主题管理', () => {
 })
 
 describe('可选多主题归属', () => {
+  it('录入时可以复用同名主题或新增主题，保留草稿和已有归属', async () => {
+    const saveRecord = vi.fn()
+    const existing = topic('B')
+    const archived = { ...topic('C', 'archived'), name: '规划Ｂ' }
+    vi.mocked(api.createTopic)
+      .mockRejectedValueOnce(new HttpError('重复', 409, 'topic_duplicate', { matches: [existing, archived] }))
+      .mockResolvedValueOnce(topic('D'))
+    function Form() {
+      const [ids, setIds] = useState(['A'])
+      return <form onSubmit={saveRecord}>
+        <input aria-label="待办标题" defaultValue="正在录入的待办" />
+        <TopicSelect value={ids} onChange={setIds} />
+        <output aria-label="草稿已选主题">{ids.join(',')}</output>
+      </form>
+    }
+    render(<Form />)
+    async function openCreate() {
+      fireEvent.click(screen.getByRole('button', { name: /所属主题/ }))
+      await screen.findByRole('checkbox', { name: '规划A' })
+      fireEvent.click(screen.getByRole('button', { name: '新增主题' }))
+      return within(screen.getByRole('dialog', { name: '新增主题' }))
+    }
+    let dialog = await openCreate()
+    fireEvent.change(dialog.getByLabelText('主题名称'), { target: { value: '规划Ｂ' } })
+    fireEvent.click(dialog.getByRole('button', { name: '新增主题' }))
+    expect(await dialog.findByText('规划Ｂ（已归档，恢复后可选）')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: '规划B' }))
+    expect(screen.getByLabelText('草稿已选主题').textContent).toBe('A,B')
+
+    dialog = await openCreate()
+    fireEvent.change(dialog.getByLabelText('主题名称'), { target: { value: '  规划D  ' } })
+    fireEvent.click(dialog.getByRole('button', { name: '新增主题' }))
+    await waitFor(() => expect(screen.getByLabelText('草稿已选主题').textContent).toBe('A,B,D'))
+    expect(api.createTopic).toHaveBeenLastCalledWith({ name: '规划D' })
+    expect(screen.getByRole('textbox', { name: '待办标题' })).toHaveProperty('value', '正在录入的待办')
+    expect(saveRecord).not.toHaveBeenCalled()
+  })
+
   it('已归档归属可移除，但未选归档主题不能新增', async () => {
     vi.mocked(api.listTopics).mockResolvedValue({ items: [topic('A'), topic('B', 'archived'), topic('C', 'archived')], summary: { total: 3, active: 1, archived: 2 } })
     const onChange = vi.fn()

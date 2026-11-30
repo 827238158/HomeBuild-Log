@@ -9,7 +9,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.domain import User, _current_project, _db, _get_record, _now
+from app.api.domain import (
+    User,
+    _archive_text,
+    _current_project,
+    _db,
+    _get_record,
+    _lock_archive_write,
+    _now,
+)
 from app.api.pitfalls import _get_pitfall, _pitfall_json
 from app.audit import log_audit
 from app.domain_models import DEFAULT_PROJECT_ID
@@ -48,15 +56,26 @@ class NoteInput(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
 
 
-def _name(db: Session, name: str | None, identity: str | None = None) -> str:
+def _name(db: Session, name: str | None, current: Topic | None = None) -> str:
     name = (name or "").strip()
-    if not name:
+    key = _archive_text(name)
+    if not key:
         raise HTTPException(status_code=422, detail="主题名称不能为空。")
-    duplicate = db.scalar(select(Topic).where(
-        Topic.project_id == DEFAULT_PROJECT_ID, Topic.name == name, Topic.id != (identity or ""),
-    ))
-    if duplicate:
-        raise HTTPException(status_code=409, detail="当前项目已存在同名主题。")
+    if current is not None and name == current.name:
+        return name
+    query = select(Topic).where(Topic.project_id == DEFAULT_PROJECT_ID)
+    if current is not None:
+        query = query.where(Topic.id != current.id)
+    matches = [
+        _json(item) for item in db.scalars(query.order_by(Topic.status, Topic.name, Topic.id))
+        if _archive_text(item.name) == key
+    ]
+    if matches:
+        raise HTTPException(status_code=409, detail={
+            "code": "topic_duplicate",
+            "message": "当前项目已存在同名主题。",
+            "matches": jsonable_encoder(matches),
+        })
     return name
 
 
@@ -116,6 +135,8 @@ def list_topics(request: Request, user: User, search: str = "",
 def create_topic(request: Request, body: TopicInput, user: User) -> dict:
     db = _db(request)
     try:
+        # 主题页和记录表单共用查重，查询与写入在同一事务中完成。
+        _lock_archive_write(db)
         _current_project(db)
         item = Topic(project_id=DEFAULT_PROJECT_ID, **{
             **body.model_dump(), "name": _name(db, body.name),
@@ -142,11 +163,13 @@ def detail(topic_id: str, request: Request, user: User) -> dict:
 def update(topic_id: str, request: Request, body: TopicUpdate, user: User) -> dict:
     db = _db(request)
     try:
-        item = get_topic(db, topic_id)
-        before = jsonable_encoder(_json(item))
         payload = body.model_dump(exclude_unset=True)
         if "name" in payload:
-            payload["name"] = _name(db, payload["name"], item.id)
+            _lock_archive_write(db)
+        item = get_topic(db, topic_id)
+        before = jsonable_encoder(_json(item))
+        if "name" in payload:
+            payload["name"] = _name(db, payload["name"], item)
         if "status" in payload and payload["status"] is None:
             raise HTTPException(status_code=422, detail="主题状态不能为空。")
         for key, value in payload.items():

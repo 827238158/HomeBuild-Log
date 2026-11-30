@@ -2,9 +2,20 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.domain_models import DEFAULT_PROJECT_ID, Vendor
+from app.domain_models import (
+    DEFAULT_PROJECT_ID,
+    CandidateBundle,
+    Material,
+    Participant,
+    ProjectStage,
+    Space,
+    Vendor,
+)
+from app.models import AuditEntry
+from tests.record_context import creation_payload, record_context
 from tests.test_pitfalls import _client
 
 
@@ -41,7 +52,9 @@ def test_archive_duplicate_returns_existing_option(archive_type, fields, equival
         ("spaces", {"kind": "room"}, {"kind": "room"}),
     ],
 )
-def test_same_name_with_different_identity_and_edit_collision(archive_type, first_fields, second_fields):
+def test_same_name_with_different_identity_and_edit_collision(
+    archive_type, first_fields, second_fields,
+):
     client = _client()
     url = f"/api/v1/{archive_type}"
     if archive_type == "spaces":
@@ -92,3 +105,224 @@ def test_concurrent_archive_creates_only_one_row():
     duplicate = next(response.json() for response in results if response.status_code == 409)
     assert duplicate["detail"]["matches"] == [created]
     assert client.get(url).json() == [created]
+
+
+def _legacy_archive(client, archive_model, **fields):
+    # 旧库可能已有重复档案，通过 ORM 模拟升级前的数据。
+    with Session(client.app.state.engine) as db:
+        archive = archive_model(project_id=DEFAULT_PROJECT_ID, **fields)
+        db.add(archive)
+        db.flush()
+        archive_id = archive.id
+        db.commit()
+    return archive_id
+
+
+def _merge(client, archive_type, source_id, target_id):
+    return client.post(
+        f"/api/v1/archives/{archive_type}/merge",
+        json={"source_id": source_id, "target_id": target_id},
+    )
+
+
+def _record_issue(client, **fields):
+    response = client.post(
+        "/api/v1/records/direct",
+        json=creation_payload(client, {
+            "record_type": "issue", "status": "pending", "severity": "low",
+            "title": "核对现场尺寸", "phenomenon": "确认柜体预留宽度", **fields,
+        }),
+    )
+    assert response.status_code == 201, response.text
+    return _get_record(client, response.json()["id"])
+
+
+def _get_record(client, record_id):
+    response = client.get(f"/api/v1/records/{record_id}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit():
+    client = _client()
+    target = client.post("/api/v1/vendors", json={
+        "name": "ab 石膏线", "contact": "门店电话 123", "notes": "展厅报价",
+    }).json()
+    source_id = _legacy_archive(
+        client, Vendor, name="ＡＢ　石膏线", contact="施工电话 456", notes="安装备注",
+    )
+
+    def payment(vendor_id, amount_minor):
+        response = client.post("/api/v1/records/direct", json=creation_payload(client, {
+            "record_type": "ledger", "title": "石膏线付款", "status": "paid",
+            "ledger_kind": "payment", "direction": "expense", "payment_kind": "full",
+            "vendor_id": vendor_id, "amount_minor": amount_minor, "occurred_date": "2026-11-27",
+        }))
+        assert response.status_code == 201, response.text
+        return _get_record(client, response.json()["id"])
+
+    from_source = payment(source_id, 15000)
+    from_target = payment(target["id"], 8000)
+    for vendor_id in (source_id, target["id"]):
+        assert client.delete(f"/api/v1/vendors/{vendor_id}").status_code == 409
+
+    merged = _merge(client, "vendors", source_id, target["id"])
+    assert merged.status_code == 200, merged.text
+    result = merged.json()
+    assert result["moved_record_count"] == 1
+    assert result["item"]["id"] == target["id"]
+    assert result["item"]["contact"] == target["contact"]
+    for text in ("展厅报价", "安装备注", "施工电话 456"):
+        assert text in result["item"]["notes"]
+    vendors = client.get("/api/v1/vendors").json()
+    assert [vendor["id"] for vendor in vendors] == [target["id"]]
+    assert not vendors[0].get("duplicate")
+
+    moved = _get_record(client, from_source["id"])
+    assert moved["vendor_id"] == target["id"]
+    assert moved["version"] == from_source["version"] + 1
+    assert moved["amount_minor"] == from_source["amount_minor"]
+    assert moved["source_refs"] == from_source["source_refs"]
+    assert _get_record(client, from_target["id"]) == from_target
+    stale = client.patch(f"/api/v1/records/{moved['id']}", json={
+        "record_type": "ledger", "expected_version": from_source["version"], "vendor_id": source_id,
+    })
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "record_version_conflict"
+
+    with Session(client.app.state.engine) as db:
+        audit = db.scalars(select(AuditEntry).where(
+            AuditEntry.action == "merge", AuditEntry.target_table == "vendors",
+        )).one()
+        assert audit.target_id == audit.before_json["id"] == source_id
+        assert audit.after_json["retained_archive"]["id"] == target["id"]
+        assert audit.after_json["record_ids"] == [from_source["id"]]
+
+
+@pytest.mark.parametrize(
+    ("archive_type", "model", "field", "identity"),
+    [
+        ("materials", Material, "material_ids", {"model": "A12", "color": "白"}),
+        ("participants", Participant, "participant_ids", {"contact": "123"}),
+    ],
+)
+def test_archive_merge_deduplicates_multi_value_record_links(archive_type, model, field, identity):
+    client = _client()
+    record_context(client)
+    target_id = _legacy_archive(client, model, name="ab 档案", **identity)
+    source_id = _legacy_archive(client, model, name="ＡＢ　档案", **identity)
+    unrelated_id = _legacy_archive(client, model, name="其他档案", **identity)
+    both = _record_issue(client, **{field: [target_id, source_id, unrelated_id]})
+    only_source = _record_issue(client, **{field: [source_id]})
+
+    merged = _merge(client, archive_type, source_id, target_id)
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["moved_record_count"] == 2
+    both_after = _get_record(client, both["id"])
+    assert sorted(both_after[field]) == sorted([target_id, unrelated_id])
+    assert both_after["version"] == both["version"] + 1
+    source_after = _get_record(client, only_source["id"])
+    assert source_after[field] == [target_id]
+    assert source_after["version"] == only_source["version"] + 1
+
+
+def test_archive_merge_rewrites_current_candidate_refs_and_rejects_stale_reviews():
+    client = _client()
+    record_context(client)
+    target_id = _legacy_archive(client, Material, name="ab 花砖")
+    source_id = _legacy_archive(client, Material, name="ＡＢ　花砖")
+    unrelated_id = _legacy_archive(client, Material, name="其他花砖")
+    source = client.post("/api/v1/sources", json={"original_text": "今天去现场查看。"})
+    assert source.status_code == 201, source.text
+    extraction_url = f"/api/v1/sources/{source.json()['id']}/extractions?engine=local"
+    old_extraction = client.post(extraction_url)
+    current_extraction = client.post(extraction_url)
+    assert old_extraction.status_code == current_extraction.status_code == 201
+    old, current = old_extraction.json(), current_extraction.json()
+    material_ids = [unrelated_id, source_id, target_id]
+    with Session(client.app.state.engine) as db:
+        # 构造旧候选中已持久化的档案选择，同时保留已被替代的候选快照。
+        for extraction in (old, current):
+            bundle = db.get(CandidateBundle, extraction["id"])
+            content = bundle.bundle_json
+            first, *rest = content["suggestions"]
+            candidate = {**first, "payload": {**first["payload"], "material_ids": material_ids}}
+            bundle.bundle_json = {**content, "suggestions": [candidate, *rest]}
+        db.commit()
+
+    current_url = f"/api/v1/candidate-bundles/{current['id']}"
+    old_url = f"/api/v1/candidate-bundles/{old['id']}"
+    before = client.get(current_url).json()
+    old_snapshot = client.get(old_url).json()
+    merged = _merge(client, "materials", source_id, target_id)
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["moved_record_count"] == 0
+
+    updated = client.get(current_url).json()
+    assert updated["version"] == before["version"] + 1
+    assert updated["suggestions"][0]["payload"] == {
+        **before["suggestions"][0]["payload"], "material_ids": [unrelated_id, target_id],
+    }
+    assert old_snapshot["status"] == "superseded"
+    assert client.get(old_url).json() == old_snapshot
+    key = before["suggestions"][0]["key"]
+    stale = {"expected_version": before["version"]}
+    assert client.post(f"{current_url}/suggestions/{key}/defer", json=stale).status_code == 409
+    assert client.post(
+        f"{current_url}/confirm", json={**stale, "selections": [{"key": key}]},
+    ).status_code == 409
+
+
+def test_archive_merge_reassigns_referenced_stage_and_retains_target_order():
+    client = _client()
+    record_context(client)
+    target_id = _legacy_archive(client, ProjectStage, name="ab 阶段", sort_order=4)
+    source_id = _legacy_archive(client, ProjectStage, name="ＡＢ　阶段", sort_order=9)
+    record = _record_issue(client, stage_id=source_id)
+
+    merged = _merge(client, "stages", source_id, target_id)
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["item"]["sort_order"] == 4
+    reloaded = _get_record(client, record["id"])
+    assert reloaded["stage_id"] == target_id
+    assert reloaded["version"] == record["version"] + 1
+
+
+@pytest.mark.parametrize("child_collision", [False, True])
+def test_archive_merge_reparents_spaces_or_leaves_colliding_children_intact(child_collision):
+    client = _client()
+    record_context(client)
+    parent_id = _legacy_archive(client, Space, name="东区", kind="house")
+    target_id = _legacy_archive(client, Space, name="ab 房间", kind="room", parent_id=parent_id)
+    source_id = _legacy_archive(client, Space, name="ＡＢ　房间", kind="room", parent_id=parent_id)
+    child_id = _legacy_archive(client, Space, name="墙面", kind="surface", parent_id=source_id)
+    if child_collision:
+        _legacy_archive(client, Space, name="墙面", kind="surface", parent_id=target_id)
+    record = _record_issue(client, space_ids=[target_id, source_id, child_id])
+
+    merged = _merge(client, "spaces", source_id, target_id)
+    rows = {row["id"]: row for row in client.get("/api/v1/spaces").json()}
+    reloaded = _get_record(client, record["id"])
+    if child_collision:
+        assert merged.status_code == 409, merged.text
+        assert source_id in rows
+        assert rows[child_id]["parent_id"] == source_id
+        assert reloaded == record
+    else:
+        assert merged.status_code == 200, merged.text
+        assert source_id not in rows
+        assert rows[child_id]["parent_id"] == target_id
+        assert sorted(reloaded["space_ids"]) == sorted([target_id, child_id])
+        assert reloaded["version"] == record["version"] + 1
+
+
+def test_archive_merge_rejects_distinct_specs_self_and_missing_target():
+    client = _client()
+    first = client.post("/api/v1/materials", json={"name": "地砖", "model": "01"}).json()
+    second = client.post("/api/v1/materials", json={"name": "地砖", "model": "02"}).json()
+    assert _merge(client, "materials", first["id"], second["id"]).status_code == 409
+    assert _merge(client, "materials", first["id"], first["id"]).status_code == 409
+    assert _merge(client, "materials", first["id"], "missing").status_code == 404
+    assert {row["id"] for row in client.get("/api/v1/materials").json()} == {
+        first["id"], second["id"],
+    }

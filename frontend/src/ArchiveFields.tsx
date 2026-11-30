@@ -131,7 +131,7 @@ export function ArchiveCreate({ type, options, spaces = options, initialName = '
   </form>
 }
 
-function ArchiveDialog({ title, onClose, children }: {
+export function ReferenceCreateDialog({ title, onClose, children }: {
   title: string; onClose: () => void; children: (setBusy: (busy: boolean) => void) => React.ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -222,6 +222,7 @@ export function ArchivePicker({ type, label, options, spaces, value, onChange, d
     </div>
     {open && createPortal(<div ref={menuRef} className="multi-select-options dropdown-portal association-options archive-picker__menu" style={style} onKeyDown={onMenuKeyDown}>
       <input ref={searchRef} type="search" aria-label={`搜索${label}`} placeholder={`搜索${label}`} value={query} onChange={event => setQuery(event.target.value)} />
+      <button className="secondary-button archive-picker__add" type="button" onClick={() => { setNewName(query); closeMenu(true) }}>新增{archiveLabels[type]}</button>
       <div id={`${id}-options`} role="listbox" aria-label={label} aria-multiselectable={multi || undefined} aria-required={required || undefined} className="archive-picker__list">
         {!multi && (type === 'stages' || (!required && value)) && <button type="button" role="option" aria-selected={false} onClick={() => { onChange([]); closeMenu(true) }}>{type === 'stages' ? '未选择' : '清除选择'}</button>}
         {filtered.map(item => multi
@@ -229,15 +230,14 @@ export function ArchivePicker({ type, label, options, spaces, value, onChange, d
           : <button key={item.id} type="button" role="option" aria-selected={selectedIds.includes(item.id)} onClick={() => pick(item)}>{archiveItemLabel(type, item, hierarchy)}</button>)}
       </div>
       {!filtered.length && <p>{query ? '没有匹配的档案' : '暂无可选档案'}</p>}
-      <button className="secondary-button archive-picker__add" type="button" onClick={() => { setNewName(query); closeMenu(true) }}>新增{archiveLabels[type]}</button>
     </div>, document.body)}
-    {newName !== null && <ArchiveDialog title={`新增${archiveLabels[type]}`} onClose={() => setNewName(null)}>
+    {newName !== null && <ReferenceCreateDialog title={`新增${archiveLabels[type]}`} onClose={() => setNewName(null)}>
       {setBusy => <ArchiveCreate type={type} initialName={newName} options={all} spaces={hierarchy} onCreated={pick} onMatch={item => {
         if (!all.some(option => option.id === item.id)) {
           window.dispatchEvent(new CustomEvent(archiveCreated, { detail: { type, item } }))
         }
         pick(item)
       }} onCancel={() => setNewName(null)} onBusyChange={setBusy} />}
-    </ArchiveDialog>}
+    </ReferenceCreateDialog>}
   </fieldset>
 }

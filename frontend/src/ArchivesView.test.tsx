@@ -12,6 +12,7 @@ vi.mock('./domainApi', () => ({
   deleteSpace: vi.fn(),
   listEntities: vi.fn(),
   listSpaces: vi.fn(),
+  mergeArchive: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -120,4 +121,56 @@ it('保护系统根空间和含下级空间，并显示引用冲突及确认删�
   expect(within(await screen.findByRole('list', { name: '已有空间' })).queryByText('整套房屋 / 主卧 / 墙面')).toBeNull()
   expect(api.deleteSpace).toHaveBeenLastCalledWith('surface')
   expect(confirm).toHaveBeenCalledTimes(2)
+})
+
+it('合并已引用的重复商家，搜索仍可选择同组档案，取消时保留原有列表', async () => {
+  const source = { id: 'source', name: '宁华石膏线', contact: '旧联系方式', duplicate: true, duplicate_group: 'source', record_count: 2 }
+  const target = { id: 'target', name: '宁华石膏线', contact: '新联系方式', duplicate: true, duplicate_group: 'source', record_count: 4 }
+  const unrelated = { id: 'different', name: '小米店', duplicate: true, duplicate_group: 'different', record_count: 1 }
+  const retained = { id: target.id, name: target.name, contact: target.contact }
+  vi.mocked(api.listEntities).mockResolvedValue([source, target, unrelated])
+  vi.mocked(api.mergeArchive).mockRejectedValueOnce(new Error('档案暂时无法合并。'))
+  vi.mocked(api.mergeArchive).mockImplementationOnce(async () => {
+    vi.mocked(api.listEntities).mockResolvedValue([retained, unrelated])
+    return { item: retained, moved_record_count: 2 }
+  })
+  render(<ArchivesView initialType="vendors" />)
+  await screen.findByText('2 条关联记录')
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索商家' }), { target: { value: '旧联系方式' } })
+  const openMerge = screen.getByRole('button', { name: /合并重复商家.*旧联系方式/ })
+  fireEvent.click(openMerge)
+  let form = screen.getByRole('form', { name: '合并重复档案' })
+  expect(document.activeElement).toBe(form)
+  expect(within(form).getByText('宁华石膏线 · 新联系方式')).toBeTruthy()
+  expect(within(form).getByText('4 条关联记录')).toBeTruthy()
+  fireEvent.click(within(form).getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(document.activeElement).toBe(openMerge))
+  expect(api.mergeArchive).not.toHaveBeenCalled()
+
+  fireEvent.click(openMerge)
+  form = screen.getByRole('form', { name: '合并重复档案' })
+  const confirm = within(form).getByRole('button', { name: '确认合并' })
+  fireEvent.click(confirm)
+  expect(await within(form).findByRole('alert')).toHaveProperty('textContent', '档案暂时无法合并。')
+  expect(within(form).getByText('宁华石膏线 · 新联系方式')).toBeTruthy()
+  fireEvent.click(confirm)
+  expect(await screen.findByText('已保留商家“宁华石膏线”，已迁移 2 条记录的引用。')).toBeTruthy()
+  expect(api.mergeArchive).toHaveBeenLastCalledWith('vendors', 'source', 'target')
+  expect(screen.queryByText('宁华石膏线 · 旧联系方式')).toBeNull()
+  const retainedRow = (await screen.findByText('宁华石膏线 · 新联系方式')).closest('li')
+  await waitFor(() => expect(document.activeElement).toBe(retainedRow))
+})
+
+it('有多份可保留的档案时要求明确选择', async () => {
+  vi.mocked(api.listEntities).mockResolvedValue(['甲', '乙', '丙'].map((contact, index) => ({
+    id: String(index), name: '商家', contact, duplicate: true, duplicate_group: 'same', record_count: index,
+  })))
+  render(<ArchivesView initialType="vendors" />)
+  fireEvent.click(await screen.findByRole('button', { name: '合并重复商家 商家 · 甲' }))
+  const form = screen.getByRole('form', { name: '合并重复档案' })
+  const confirm = within(form).getByRole('button', { name: '确认合并' })
+  expect(confirm).toHaveProperty('disabled', true)
+  fireEvent.change(within(form).getByRole('combobox'), { target: { value: '2' } })
+  expect(confirm).toHaveProperty('disabled', false)
+  expect(api.mergeArchive).not.toHaveBeenCalled()
 })

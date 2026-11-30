@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -163,6 +163,11 @@ class NamedEntityUpdate(BaseModel):
     sort_order: int | None = None
 
 
+class ArchiveMergeInput(BaseModel):
+    source_id: str = Field(min_length=1, max_length=32)
+    target_id: str = Field(min_length=1, max_length=32)
+
+
 class RelationInput(BaseModel):
     from_record_id: str
     to_record_id: str
@@ -222,6 +227,14 @@ ARCHIVE_IDENTITY_FIELDS = {
     "vendors": ("name",),
     "stages": ("name",),
 }
+ARCHIVE_RECORD_REFS = {
+    "spaces": (record_spaces.c.record_id, record_spaces.c.space_id),
+    "materials": (record_materials.c.record_id, record_materials.c.material_id),
+    "participants": (record_participants.c.record_id, record_participants.c.participant_id),
+    "vendors": (LedgerDetail.__table__.c.record_id, LedgerDetail.__table__.c.vendor_id),
+    "stages": (Record.__table__.c.id, Record.__table__.c.stage_id),
+}
+ARCHIVE_MULTI_REFS = {"spaces", "materials", "participants"}
 
 
 def _archive_text(value: str | None) -> str:
@@ -236,14 +249,26 @@ def _archive_identity(archive_type: str, values: dict[str, Any]) -> tuple[str | 
 
 
 def _mark_archive_duplicates(
-    archive_type: str, rows: list[dict[str, Any]]
+    db: Session, archive_type: str, rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     keys = [_archive_identity(archive_type, row) for row in rows]
     counts = Counter(keys)
-    return [
-        {**row, "duplicate": True} if counts[key] > 1 else row
-        for row, key in zip(rows, keys, strict=True)
-    ]
+    duplicates = [(row, key) for row, key in zip(rows, keys, strict=True) if counts[key] > 1]
+    if duplicates:
+        _, archive_id = ARCHIVE_RECORD_REFS[archive_type]
+        reference_counts = dict(db.execute(
+            select(archive_id, func.count()).where(
+                archive_id.in_([row["id"] for row, _ in duplicates])
+            ).group_by(archive_id)
+        ).tuples().all())
+        groups: dict[tuple[str | None, ...], str] = {}
+        for row, key in duplicates:
+            row.update(
+                duplicate=True,
+                duplicate_group=groups.setdefault(key, row["id"]),
+                record_count=reference_counts.get(row["id"], 0),
+            )
+    return rows
 
 
 def _lock_archive_write(db: Session) -> None:
@@ -297,9 +322,10 @@ def list_spaces(request: Request, user: User) -> list[dict[str, Any]]:
     db = _db(request)
     try:
         rows = db.execute(
-            select(Space).where(Space.project_id == DEFAULT_PROJECT_ID).order_by(Space.name)
+            select(Space).where(Space.project_id == DEFAULT_PROJECT_ID)
+            .order_by(Space.name, Space.created_at, Space.id)
         ).scalars()
-        return _mark_archive_duplicates("spaces", [_space_json(row) for row in rows])
+        return _mark_archive_duplicates(db, "spaces", [_space_json(row) for row in rows])
     finally:
         db.close()
 
@@ -368,6 +394,7 @@ def update_space(space_id: str, request: Request, body: SpaceUpdate, user: User)
 def delete_space(space_id: str, request: Request, user: User) -> None:
     db = _db(request)
     try:
+        _lock_archive_write(db)
         space = db.get(Space, space_id)
         if space is None or space.project_id != DEFAULT_PROJECT_ID:
             raise _not_found("空间")
@@ -449,9 +476,12 @@ def _list_entities(entity_type: str, request: Request) -> list[dict[str, Any]]:
     try:
         model = ENTITY_MODELS[entity_type]
         rows = db.execute(
-            select(model).where(model.project_id == DEFAULT_PROJECT_ID).order_by(model.name)
+            select(model).where(model.project_id == DEFAULT_PROJECT_ID)
+            .order_by(model.name, model.created_at, model.id)
         ).scalars()
-        return _mark_archive_duplicates(entity_type, [_entity_json(row, entity_type) for row in rows])
+        return _mark_archive_duplicates(
+            db, entity_type, [_entity_json(row, entity_type) for row in rows]
+        )
     finally:
         db.close()
 
@@ -500,32 +530,14 @@ def _update_entity(
 
 
 def _entity_reference_exists(db: Session, entity_type: str, entity_id: str) -> bool:
-    if entity_type == "materials":
-        stmt = select(record_materials.c.record_id).where(
-            record_materials.c.material_id == entity_id
-        )
-        return db.execute(stmt.limit(1)).first() is not None
-    if entity_type == "participants":
-        stmt = select(record_participants.c.record_id).where(
-            record_participants.c.participant_id == entity_id
-        )
-        return db.execute(stmt.limit(1)).first() is not None
-    if entity_type == "stages":
-        stage_ref = db.execute(
-            select(Record.id).where(Record.stage_id == entity_id).limit(1)
-        ).first()
-        return stage_ref is not None
-    if entity_type == "vendors":
-        ledger_ref = db.execute(
-            select(LedgerDetail.record_id).where(LedgerDetail.vendor_id == entity_id).limit(1)
-        ).first()
-        return ledger_ref is not None
-    return False
+    record_id, archive_id = ARCHIVE_RECORD_REFS[entity_type]
+    return db.scalar(select(record_id).where(archive_id == entity_id).limit(1)) is not None
 
 
 def _delete_entity(entity_type: str, entity_id: str, request: Request) -> None:
     db = _db(request)
     try:
+        _lock_archive_write(db)
         model = ENTITY_MODELS[entity_type]
         entity = db.get(model, entity_id)
         label = ENTITY_LABELS[entity_type]
@@ -541,6 +553,155 @@ def _delete_entity(entity_type: str, entity_id: str, request: Request) -> None:
         db.delete(entity)
         log_audit(db, "delete", model.__tablename__, entity.id, before=before)
         db.commit()
+    finally:
+        db.close()
+
+
+def _merge_archive_record_refs(
+    db: Session, archive_type: str, source_id: str, target_id: str
+) -> list[str]:
+    record_id, archive_id = ARCHIVE_RECORD_REFS[archive_type]
+    affected = select(record_id).where(archive_id == source_id)
+    record_ids = list(db.scalars(affected))
+    # 先更新受影响记录的版本，使早于合并打开的编辑表单触发版本冲突。
+    db.execute(update(Record).where(Record.id.in_(affected)).values(
+        version=Record.version + 1, updated_at=_now(),
+    ).execution_options(synchronize_session=False))
+    if archive_type in ARCHIVE_MULTI_REFS:
+        # 同时引用两份档案时，先去掉多余关联，避免触发联合主键冲突。
+        already_linked = select(record_id).where(archive_id == target_id)
+        db.execute(delete(archive_id.table).where(
+            archive_id == source_id, record_id.in_(already_linked),
+        ))
+    db.execute(update(archive_id.table).where(archive_id == source_id).values(
+        {archive_id: target_id}
+    ))
+    return record_ids
+
+
+def _merge_archive_candidate_refs(
+    db: Session, archive_type: str, source_id: str, target_id: str
+) -> list[str]:
+    _, archive_id = ARCHIVE_RECORD_REFS[archive_type]
+    multiple = archive_type in ARCHIVE_MULTI_REFS
+    field = f"{archive_id.key}s" if multiple else archive_id.key
+    bundle_ids = []
+    bundles = db.scalars(select(CandidateBundle).join(SourceEntry).where(
+        SourceEntry.project_id == DEFAULT_PROJECT_ID, CandidateBundle.status != "superseded",
+    ))
+    for bundle in bundles:
+        content = copy.deepcopy(bundle.bundle_json)
+        changed = False
+        for candidate in content.get("suggestions", []):
+            payload = candidate.get("payload", {})
+            value = payload.get(field)
+            if multiple and isinstance(value, list) and source_id in value:
+                replaced = [target_id if item == source_id else item for item in value]
+                first = replaced.index(target_id)
+                payload[field] = replaced[:first + 1] + [
+                    item for item in replaced[first + 1:] if item != target_id
+                ]
+            elif not multiple and value == source_id:
+                payload[field] = target_id
+            else:
+                continue
+            changed = True
+        if changed:
+            # 已确认候选也可能因正式记录删除而重新启用，保留可用的档案引用。
+            bundle.bundle_json = content
+            bundle.version += 1
+            bundle.updated_at = _now()
+            bundle_ids.append(bundle.id)
+    return bundle_ids
+
+
+def _merge_space_children(db: Session, source: Space, target: Space) -> list[str]:
+    if source.kind != target.kind:
+        raise HTTPException(status_code=409, detail="空间类型不同，无法合并。")
+    children = db.scalars(select(Space).where(Space.parent_id == source.id)).all()
+    target_children = set(db.scalars(select(Space.name).where(Space.parent_id == target.id)))
+    collisions = sorted(target_children.intersection(child.name for child in children))
+    if collisions:
+        names = "、".join(collisions)
+        raise HTTPException(
+            status_code=409, detail=f"下级空间重名：{names}。请先调整其名称或上级。",
+        )
+    for child in children:
+        child.parent_id = target.id
+        child.updated_at = _now()
+    return [child.id for child in children]
+
+
+def _merge_entity_details(archive_type: str, source: Any, target: Any) -> None:
+    notes = [target.notes] if target.notes and target.notes.strip() else []
+    if source.notes and source.notes.strip() and source.notes not in notes:
+        notes.append(source.notes)
+    for field, label in {"contact": "联系方式", "role": "角色"}.items():
+        if field not in ENTITY_FIELDS[archive_type]:
+            continue
+        source_value = getattr(source, field)
+        target_value = getattr(target, field)
+        if not _archive_text(source_value):
+            continue
+        if not _archive_text(target_value):
+            setattr(target, field, source_value)
+        elif _archive_text(source_value) != _archive_text(target_value):
+            # 冲突的联系信息或角色追加到备注，保留档案的原字段值。
+            notes.append(f"合并档案的{label}：{source_value}")
+    if notes:
+        target.notes = "\n\n".join(notes)
+
+
+@router.post("/archives/{archive_type}/merge")
+def merge_archive(
+    archive_type: Literal["spaces", "materials", "participants", "vendors", "stages"],
+    request: Request, body: ArchiveMergeInput, user: User,
+) -> dict[str, Any]:
+    if body.source_id == body.target_id:
+        raise HTTPException(status_code=409, detail="请选择另一份档案作为保留档案。")
+    db = _db(request)
+    try:
+        _lock_archive_write(db)
+        model = Space if archive_type == "spaces" else ENTITY_MODELS[archive_type]
+        label = "空间" if archive_type == "spaces" else ENTITY_LABELS[archive_type]
+        source = db.get(model, body.source_id)
+        target = db.get(model, body.target_id)
+        if any(row is None or row.project_id != DEFAULT_PROJECT_ID for row in (source, target)):
+            raise HTTPException(status_code=404, detail=f"所选{label}已不存在，请刷新档案列表。")
+
+        def serialize(row):
+            return _space_json(row) if archive_type == "spaces" else _entity_json(row, archive_type)
+
+        source_before, target_before = serialize(source), serialize(target)
+        if _archive_identity(archive_type, source_before) != _archive_identity(
+            archive_type, target_before
+        ):
+            raise HTTPException(status_code=409, detail={
+                "code": "archive_merge_changed",
+                "message": f"所选{label}已不符合重复条件，档案列表将重新加载。",
+            })
+
+        child_ids = []
+        if archive_type == "spaces":
+            child_ids = _merge_space_children(db, source, target)
+        else:
+            _merge_entity_details(archive_type, source, target)
+        target.updated_at = _now()
+        record_ids = _merge_archive_record_refs(db, archive_type, source.id, target.id)
+        bundle_ids = _merge_archive_candidate_refs(db, archive_type, source.id, target.id)
+        # 先落地新引用，再移除重复档案，审计和数据修改随同一事务提交。
+        db.flush()
+        db.delete(source)
+        result = serialize(target)
+        log_audit(db, "merge", model.__tablename__, source.id, before=source_before, after={
+            "retained_archive": result,
+            "previous_retained_archive": target_before,
+            "record_ids": record_ids,
+            "candidate_bundle_ids": bundle_ids,
+            "child_space_ids": child_ids,
+        })
+        db.commit()
+        return {"item": result, "moved_record_count": len(record_ids)}
     finally:
         db.close()
 
