@@ -23,6 +23,7 @@
 }
 
 .shell--auth h1 {
+  margin-bottom: 20px;
   color: var(--ink);
   font-family: inherit;
   font-size: clamp(2rem, 7vw, 2.8rem);

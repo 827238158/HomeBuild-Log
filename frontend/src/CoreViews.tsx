@@ -105,7 +105,7 @@ function AnalyticsChart({
   onClick?: (key: string) => void
   unit?: string
   kind: 'line' | 'bar' | 'donut'
-  description: string
+  description?: string
   selectedKey?: string
   onHover?: (event: { key: string; clientX: number; clientY: number; anchorRect: FloatingAnchorRect }) => void
   onLeave?: () => void
@@ -343,7 +343,16 @@ function LedgerDetailPreview({
 }) {
   const { group } = state
   const previewRef = useRef<HTMLElement>(null)
+  const isVendorPreview = group.id.startsWith('vendor:')
   const [position, setPosition] = useState(() => ({ left: state.anchorRect.left, top: state.anchorRect.bottom + 8, placement: 'bottom-start' }))
+  useEffect(() => {
+    const node = previewRef.current
+    if (!isVendorPreview || !node) return
+    // 预览上的滚轮既不移动浮层，也不把滚动传给页面。
+    const preventScroll = (event: WheelEvent) => event.preventDefault()
+    node.addEventListener('wheel', preventScroll, { passive: false })
+    return () => node.removeEventListener('wheel', preventScroll)
+  }, [isVendorPreview])
   useLayoutEffect(() => {
     const node = previewRef.current
     if (!node) return
@@ -433,6 +442,8 @@ function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { o
   }, [data])
   // 明细只保留分组标识，编辑或删除后的内容始终来自最新账本数据。
   const selectedGroup = selectedGroupId ? groups.get(selectedGroupId) : undefined
+  const previewGroupId = preview?.group.id
+  const previewVendorKey = previewGroupId?.startsWith('vendor:') ? previewGroupId.slice('vendor:'.length) : undefined
   useEffect(() => {
     if (selectedGroupId && !loading && !groups.has(selectedGroupId)) setSelectedGroupId(null)
   }, [selectedGroupId, loading, groups])
@@ -490,9 +501,27 @@ function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { o
       ['card:net-expense', ''],
     ].map(([id, variant]) => { const group = groups.get(id)!; return <button className={`summary-card summary-card--interactive immersive-glass immersive-tilt ${variant}`} type="button" key={id} {...cardHandlers(group)}><span>{group.title}</span><strong>{formatMoney(group.amountMinor)}</strong></button> })}</div><details className="ledger-calculation-help"><summary>净支出怎么算？</summary><p>净支出 = 付款 − 退款 − 收入。</p></details></>}
     {data && data.ledger_entries.length > 0 && <div className="chart-grid ledger-dashboard">
-      <section className="chart-card business-ledger-list" aria-labelledby="ledger-list-title"><header className="chart-card__header"><h3 id="ledger-list-title">账目明细</h3></header><div className="business-ledger-list__rows" tabIndex={0} role="region" aria-label="账目明细列表">{data.ledger_entries.map(record => <button type="button" key={record.id} onClick={() => onOpen(record.id)}><span><strong>{record.title}</strong><small>{record.occurred_date || '日期待补充'} · {record.vendor?.name || '未填写收付款对象'}</small></span><span>{ledgerRecordSummary(record)}</span></button>)}</div></section>
+      <section className="chart-card business-ledger-list" aria-labelledby="ledger-list-title">
+        <header className="chart-card__header"><h3 id="ledger-list-title">账目明细</h3></header>
+        <div className="business-ledger-list__rows" tabIndex={0} role="region" aria-label="账目明细列表">
+          {data.ledger_entries.map(record => {
+            const refund = record.direction === 'refund' || record.ledger_kind === 'refund'
+            const title = refund ? record.title.replace(/\s*(?:（退款）|\(退款\))\s*$/u, '') || record.title : record.title
+            return <button type="button" key={record.id} onClick={() => onOpen(record.id)}>
+              <span className="business-ledger-list__description">
+                <span className="business-ledger-list__heading">
+                  {refund && <span className="business-ledger-list__refund">退款</span>}
+                  <strong title={title}>{title}</strong>
+                </span>
+                <small>{record.occurred_date || '日期待补充'} · {record.vendor?.name || '未填写收付款对象'}</small>
+              </span>
+              <span className="business-ledger-list__amount">{refund ? formatMoney(record.amount_minor ?? 0) : ledgerRecordSummary(record)}</span>
+            </button>
+          })}
+        </div>
+      </section>
       <AnalyticsChart title="资金构成" description="" kind="donut" unit="元" rows={data.analytics.payment_composition.map((item) => ({ ...item, value: item.value / 100 }))} onHover={chartHover('composition')} onLeave={scheduleClose} onClick={chartClick('composition')} disableTooltip />
-      <AnalyticsChart title="主要商家金额" description="支出为正，退款与收入为负" kind="bar" unit="元" rows={data.analytics.vendor_distribution.map((item) => ({ ...item, value: item.value / 100 }))} onHover={chartHover('vendor')} onLeave={scheduleClose} onClick={chartClick('vendor')} disableTooltip verticalScrollAfter={8} />
+      <AnalyticsChart title="主要支出金额" kind="bar" unit="元" rows={data.analytics.vendor_distribution.map((item) => ({ ...item, value: item.value / 100 }))} itemColors={previewVendorKey === undefined ? undefined : { [previewVendorKey]: chartPalette.accent }} onHover={chartHover('vendor')} onLeave={scheduleClose} onClick={chartClick('vendor')} disableTooltip verticalScrollAfter={8} />
       <AnalyticsChart title="每月净支出趋势" description="" kind="line" unit="元" rows={monthlyNetExpense} />
     </div>}
     {preview && <LedgerDetailPreview state={preview} onEnter={cancelClose} onLeave={scheduleClose} onViewAll={() => openGroup(preview.group)} />}
@@ -599,8 +628,8 @@ function SpacesView({ onOpen, refreshRevision, onManage }: { onOpen: (id: string
   return <section className="view-panel"><header><h2>空间档案</h2>{spaces.length > 0 && <button type="button" className="secondary-button" onClick={onManage}>管理空间</button>}</header>
     <label className="field-stack space-picker"><span>选择空间</span><Select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}><option value="">请选择空间</option>{spaces.map((item) => <option key={item.id} value={item.id}>{item.name} · {spaceKindLabels[item.kind] || '其他空间'}</option>)}</Select></label>
     <LoadState loading={loading} error={error} onRetry={() => setReload(value => value + 1)} />
-    {!loading && !error && spaces.length === 0 && <div className="empty-guidance"><strong>还没有空间档案</strong><p>先建立房间或区域，再为记录标记发生位置。</p><button type="button" onClick={onManage}>建立第一个空间</button></div>}
-    {data && <><label className="field-stack space-picker"><span>记录类型</span><Select value={typeFilter} onChange={event => setTypeFilter(event.target.value)}><option value="">全部类型</option>{Object.keys(data.records_by_type).map(type => <option key={type} value={type}>{recordTypeLabels[type] || type}</option>)}</Select></label><p className="breadcrumbs">{data.breadcrumbs.map((item) => item.name).join(' / ')}</p><div className="space-overview"><div><span className="record-type-tag">当前空间</span><h3>{data.space.name}</h3></div><dl><div><dt>记录</dt><dd>{data.summary.record_count}</dd></div><div><dt>未关闭问题</dt><dd>{data.summary.unclosed_issue_count}</dd></div><div><dt>尺寸</dt><dd>{data.summary.measurement_count}</dd></div><div><dt>材料</dt><dd>{data.summary.material_count}</dd></div><div><dt>净支出</dt><dd>{formatMoney(data.analytics.net_expense_minor)}</dd></div></dl></div>{(data.analytics.type_distribution.length > 0 || typeFilter) && <div className="chart-grid"><AnalyticsChart title="空间记录类型" description="" kind="donut" rows={data.analytics.type_distribution} onClick={setTypeFilter} selectedKey={typeFilter} /><AnalyticsChart title="空间问题状态" description="" kind="bar" rows={data.analytics.issue_status_distribution} /></div>}{Object.entries(data.records_by_type).filter(([type]) => !typeFilter || type === typeFilter).map(([type, records]) => <section className="projection-section" key={type}><h3>{recordTypeLabels[type] || '未知类型'}</h3><div className="card-grid">{records.map((record) => <RecordButton key={record.id} record={record} onOpen={onOpen} />)}</div></section>)}</>}
+    {!loading && !error && spaces.length === 0 && <div className="empty-guidance"><strong>还没有空间档案</strong><button type="button" onClick={onManage}>建立第一个空间</button></div>}
+    {data && <><label className="field-stack space-picker"><span>记录类型</span><Select value={typeFilter} onChange={event => setTypeFilter(event.target.value)}><option value="">全部类型</option>{Object.keys(data.records_by_type).map(type => <option key={type} value={type}>{recordTypeLabels[type] || type}</option>)}</Select></label><p className="breadcrumbs">{data.breadcrumbs.map((item) => item.name).join(' / ')}</p><div className="space-overview"><div><h3>{data.space.name}</h3></div><dl><div><dt>记录</dt><dd>{data.summary.record_count}</dd></div><div><dt>未关闭问题</dt><dd>{data.summary.unclosed_issue_count}</dd></div><div><dt>尺寸</dt><dd>{data.summary.measurement_count}</dd></div><div><dt>材料</dt><dd>{data.summary.material_count}</dd></div><div><dt>净支出</dt><dd>{formatMoney(data.analytics.net_expense_minor)}</dd></div></dl></div>{(data.analytics.type_distribution.length > 0 || typeFilter) && <div className="chart-grid"><AnalyticsChart title="空间记录类型" description="" kind="donut" rows={data.analytics.type_distribution} onClick={setTypeFilter} selectedKey={typeFilter} /><AnalyticsChart title="空间问题状态" description="" kind="bar" rows={data.analytics.issue_status_distribution} /></div>}{Object.entries(data.records_by_type).filter(([type]) => !typeFilter || type === typeFilter).map(([type, records]) => <section className="projection-section" key={type}><h3>{recordTypeLabels[type] || '未知类型'}</h3><div className="card-grid">{records.map((record) => <RecordButton key={record.id} record={record} onOpen={onOpen} />)}</div></section>)}</>}
   </section>
 }
 
@@ -669,7 +698,7 @@ function SearchView({ onOpen, refreshRevision, onOpenSource, onOpenTopic, onOpen
   </section>
 }
 
-export function CoreViews({ children, onLogout, onOpenSource, onCaptureActiveChange }: { children: ReactNode; onLogout?: () => void; onOpenSource?: (id: string) => void; onCaptureActiveChange?: (active: boolean) => void }) {
+export function CoreViews({ children, onLogout, onOpenSource, onCaptureActiveChange }: { children: ReactNode; onLogout?: () => void; onOpenSource?: (id?: string) => void; onCaptureActiveChange?: (active: boolean) => void }) {
   const [view, setView] = useState<ViewName>('overview')
   useEffect(() => { onCaptureActiveChange?.(view === 'capture') }, [view, onCaptureActiveChange])
   const [archivesOpenSpaces, setArchivesOpenSpaces] = useState(false)
@@ -737,7 +766,7 @@ export function CoreViews({ children, onLogout, onOpenSource, onCaptureActiveCha
     if (compactNav) requestAnimationFrame(() => menuButton.current?.focus())
     return true
   }
-  const openSource = (id: string) => { if (selectView('capture')) onOpenSource?.(id) }
+  const openSource = (id?: string) => { if (selectView('capture')) onOpenSource?.(id) }
   const manageSpaces = () => { if (selectView('archives')) setArchivesOpenSpaces(true) }
   const openResearch = (id: string, matchId = '') => { if (selectView('research')) { setResearchId(id); setSearchMatchId(matchId); setReturnToTopics(view === 'topics') } }
   const openPitfall = (id: string, matchId = '') => { if (selectView('pitfalls')) { setPitfallId(id); setSearchMatchId(matchId); setReturnToTopics(view === 'topics') } }
@@ -747,15 +776,15 @@ export function CoreViews({ children, onLogout, onOpenSource, onCaptureActiveCha
   }
   return <div className="workspace-shell">
     <aside ref={sidebar} inert={compactNav && !navOpen} aria-hidden={compactNav && !navOpen ? true : undefined} role={compactNav && navOpen ? 'dialog' : undefined} aria-modal={compactNav && navOpen ? true : undefined} aria-label={compactNav && navOpen ? '核心功能导航' : undefined} tabIndex={-1} className={`workspace-sidebar${navOpen ? ' is-open' : ''}`}>
-      <div className="workspace-brand"><span className="workspace-brand__mark">H</span><div><strong>HomeBuild Log</strong><small>装修事实工作台</small></div></div>
+      <div className="workspace-brand"><span className="workspace-brand__mark">H</span><div><strong>HomeBuild Log</strong></div></div>
       <nav className="workspace-nav" aria-label="核心功能">{viewGroups.map((group) => <section key={group.label}><h2>{group.label}</h2>{group.items.map((key) => { const item = viewLabels.find((entry) => entry.key === key)!; return <button key={key} type="button" className={view === key ? 'is-active' : ''} aria-current={view === key ? 'page' : undefined} onClick={() => selectView(key)}><span aria-hidden="true"><NavIcon view={key} /></span>{item.label}</button> })}</section>)}</nav>
       <footer className="workspace-sidebar__footer">{onLogout && <button type="button" onClick={() => { if (confirmNavigation()) onLogout() }}>退出登录</button>}</footer>
     </aside>
     {navOpen && <button type="button" data-modal-backdrop tabIndex={-1} className="nav-backdrop" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <div className="workspace-main">
       <WorkspaceAtmosphere />
-      <header className="workspace-topbar immersive-glass"><button ref={menuButton} type="button" className="menu-button" aria-label="打开导航" aria-expanded={navOpen} onClick={() => setNavOpen((value) => !value)}>☰</button><div><small>HomeBuild Log</small><strong>{currentLabel}</strong></div><span>已登录</span></header>
-      <main className="workspace-content">{returnToTopics && view !== 'topics' && <button type="button" className="topics-return" onClick={() => selectView('topics')}>返回主题</button>}{topicsVisited && <div hidden={view !== 'topics'}>{/* 保留主题选择，跨业务页面返回时继续查看同一事项。 */}<TopicsView initialTopicId={selectedTopicId} active={view === 'topics'} revision={viewRevision} onOpenRecord={openDetail} onOpenResearch={openResearch} onOpenPitfall={openPitfall} onCreate={createInTopic} onReview={id => { if(selectView('recent')) setReviewTopicId(id) }} /></div>}{view === 'overview' && <><section className="business-home" aria-label="日常记录入口"><h2>今天要处理什么？</h2><div>{([{ key: 'ledger', title: '记账与查看流水', hint: '付款、退款、收入' }, { key: 'issues', title: '记录待办与问题', hint: '记下事项，跟进处理' }, { key: 'research', title: '打开调研笔记', hint: '新建事项，继续调研' }, { key: 'pitfalls', title: '记录踩坑与处理', hint: '留下经历，追加处理过程' }] as const).map(item => <button type="button" key={item.key} onClick={() => selectView(item.key)}><NavIcon view={item.key} /><span><strong>{item.title}</strong><small>{item.hint}</small></span></button>)}</div></section><OverviewView onOpen={openDetail} onOpenResearch={openResearch} refreshRevision={viewRevision} /></>}{reviewVisited && <div hidden={view !== 'recent'}>{/* 保留回顾结果，查看引用后返回无需重新生成。 */}<RecentReview key={reviewTopicId} initialTopicId={reviewTopicId} revision={viewRevision} onOpen={(id, type) => type === 'pitfall' ? openPitfall(id) : type === 'research' ? openResearch(id) : openDetail(id)} /></div>}{view === 'capture' && children}{view === 'timeline' && <TimelineView onOpen={openDetail} refreshRevision={viewRevision} />}{view === 'ledger' && <LedgerView onOpen={openDetail} detailOpen={Boolean(detailId)} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'issues' && <IssuesView onOpen={openDetail} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'pitfalls' && <PitfallsView initialMatchId={searchMatchId} initialPitfallId={pitfallId} initialTopicId={creationTopicId} />}{view === 'research' && <ResearchView initialMatchId={searchMatchId} initialResearchId={researchId} initialTopicId={creationTopicId} />}{view === 'spaces' && <SpacesView onOpen={openDetail} refreshRevision={viewRevision} onManage={manageSpaces} />}{view === 'archives' && <ArchivesView initialType={archivesOpenSpaces ? 'spaces' : 'vendors'} />}{view === 'records' && <RecordsAnalyticsView onOpen={openDetail} refreshRevision={viewRevision} />}{view === 'ai' && <AiAnalyticsView />}{view === 'search' && <SearchView onOpen={openDetail} refreshRevision={viewRevision} onOpenSource={openSource} onOpenTopic={id => {if(selectView('topics')) setSelectedTopicId(id)}} onOpenPitfall={openPitfall} onOpenMatch={(record,match)=>{if(match.kind==='research_entry') openResearch(record.id,match.id);else {openDetail(record.id);setSearchMatchId(match.id)}}} />}</main>
+      <header className="workspace-topbar immersive-glass"><button ref={menuButton} type="button" className="menu-button" aria-label="打开导航" aria-expanded={navOpen} onClick={() => setNavOpen((value) => !value)}>☰</button><div><small>HomeBuild Log</small><strong>{currentLabel}</strong></div></header>
+      <main className="workspace-content">{returnToTopics && view !== 'topics' && <button type="button" className="topics-return" onClick={() => selectView('topics')}>返回主题</button>}{topicsVisited && <div hidden={view !== 'topics'}>{/* 保留主题选择，跨业务页面返回时继续查看同一事项。 */}<TopicsView initialTopicId={selectedTopicId} active={view === 'topics'} revision={viewRevision} onOpenRecord={openDetail} onOpenResearch={openResearch} onOpenPitfall={openPitfall} onCreate={createInTopic} onReview={id => { if(selectView('recent')) setReviewTopicId(id) }} /></div>}{view === 'overview' && <><section className="business-home" aria-label="日常记录入口"><div>{([{ key: 'ledger', title: '记账与查看流水' }, { key: 'issues', title: '记录待办与问题' }, { key: 'research', title: '打开调研笔记' }, { key: 'pitfalls', title: '记录踩坑与处理' }] as const).map(item => <button type="button" key={item.key} onClick={() => selectView(item.key)}><NavIcon view={item.key} /><strong>{item.title}</strong></button>)}</div></section><OverviewView onOpen={openDetail} onOpenResearch={openResearch} refreshRevision={viewRevision} /></>}{reviewVisited && <div hidden={view !== 'recent'}>{/* 保留回顾结果，查看引用后返回无需重新生成。 */}<RecentReview key={reviewTopicId} initialTopicId={reviewTopicId} revision={viewRevision} onOpen={(id, type) => type === 'pitfall' ? openPitfall(id) : type === 'research' ? openResearch(id) : openDetail(id)} /></div>}{view === 'capture' && children}{view === 'timeline' && <TimelineView onOpen={openDetail} refreshRevision={viewRevision} />}{view === 'ledger' && <LedgerView onOpen={openDetail} detailOpen={Boolean(detailId)} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'issues' && <IssuesView onOpen={openDetail} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'pitfalls' && <PitfallsView initialMatchId={searchMatchId} initialPitfallId={pitfallId} initialTopicId={creationTopicId} />}{view === 'research' && <ResearchView initialMatchId={searchMatchId} initialResearchId={researchId} initialTopicId={creationTopicId} />}{view === 'spaces' && <SpacesView onOpen={openDetail} refreshRevision={viewRevision} onManage={manageSpaces} />}{view === 'archives' && <ArchivesView initialType={archivesOpenSpaces ? 'spaces' : 'vendors'} />}{view === 'records' && <RecordsAnalyticsView onOpen={openDetail} refreshRevision={viewRevision} onCapture={() => selectView('capture')} />}{view === 'ai' && <AiAnalyticsView onAnalyze={onOpenSource ? () => openSource() : undefined} />}{view === 'search' && <SearchView onOpen={openDetail} refreshRevision={viewRevision} onOpenSource={openSource} onOpenTopic={id => {if(selectView('topics')) setSelectedTopicId(id)}} onOpenPitfall={openPitfall} onOpenMatch={(record,match)=>{if(match.kind==='research_entry') openResearch(record.id,match.id);else {openDetail(record.id);setSearchMatchId(match.id)}}} />}</main>
     </div>
     {/* 切换记录时重新建立详情状态，避免沿用上一条记录的编辑草稿。 */}
     {detailId && <RecordDetail key={detailId} recordId={detailId} initialMatchId={searchMatchId} closing={detailClosing} onClose={closeDetail} onExitComplete={finishDetailClose} onChanged={() => setViewRevision((value) => value + 1)} onOpen={openDetail} onOpenResearch={openResearch} />}

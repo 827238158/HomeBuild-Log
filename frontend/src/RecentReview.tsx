@@ -42,7 +42,7 @@ export function RecentReview({ initialTopicId = '', revision, onOpen }: { initia
     finally { if (request === sequence.current) setBusy(false) }
   }
   return <section className="recent-review">
-    <header><h2>近期回顾</h2><p className="muted">汇总已有记录的进展、跟进事项和待确认信息。</p></header>
+    <header><h2>近期回顾</h2></header>
     <form className="review-filters" onSubmit={event => { event.preventDefault(); void generate() }}>
       <label className="field-stack"><span>开始日期</span><input type="date" required value={start} onChange={event => setStart(event.target.value)} /></label>
       <label className="field-stack"><span>结束日期</span><input type="date" required value={end} min={start} onChange={event => setEnd(event.target.value)} /></label>
@@ -51,8 +51,7 @@ export function RecentReview({ initialTopicId = '', revision, onOpen }: { initia
     </form>
     {topicError && <p role="alert">{topicError} <button type="button" onClick={() => setTopicRetry(value => value + 1)}>重试加载主题</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}
-    {busy && <p role="status">正在梳理记录，请稍候。</p>}
-    {!review && !busy && <p className="view-state">选择范围后生成回顾；没有记录的部分将自动省略。</p>}
+    <span className="sr-only" role="status">{busy ? '正在生成回顾…' : ''}</span>
     {review && <div aria-live="polite">
       <p className="muted">{start} 至 {end} · {topic ? topics.find(item => item.id === topic)?.name ?? '所选主题' : '全项目'}<br />生成于 {formatBeijingDateTime(review.generated_at)}</p>
       {stale && <p role="status">记录已变化或暂时无法核验，请重新生成以查看最新情况。</p>}

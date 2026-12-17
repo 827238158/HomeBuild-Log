@@ -168,6 +168,7 @@ export function PitfallsView({ initialPitfallId, initialTopicId, initialMatchId 
   const analysisGeneration = useRef(0)
   useEffect(() => () => { analysisGeneration.current += 1 }, [])
   const filterTabsRef = useRef<HTMLDivElement>(null)
+  const allTabRef = useRef<HTMLButtonElement>(null)
   const [filterIndicatorStyle, setFilterIndicatorStyle] = useState<CSSProperties>({})
 
   useLayoutEffect(() => {
@@ -277,7 +278,7 @@ export function PitfallsView({ initialPitfallId, initialTopicId, initialMatchId 
 
     <div className="pitfall-toolbar">
       <div className="pitfall-summary" aria-label="踩坑记录摘要"><span><strong>{summary.total}</strong> 全部</span><span><strong>{summary.unresolved}</strong> 未处理</span><span><strong>{summary.resolved}</strong> 已处理</span></div>
-      <div ref={filterTabsRef} className="segmented-control" role="tablist" aria-label="筛选踩坑记录" style={filterIndicatorStyle} onKeyDown={handleFilterKeyDown}>{filters.map((value) => <button key={value} type="button" role="tab" aria-selected={filter === value} tabIndex={filter === value ? 0 : -1} className={filter === value ? 'is-active' : ''} onClick={() => setFilter(value)}>{filterLabel(value)}</button>)}</div>
+      <div ref={filterTabsRef} className="segmented-control" role="tablist" aria-label="筛选踩坑记录" style={filterIndicatorStyle} onKeyDown={handleFilterKeyDown}>{filters.map((value) => <button key={value} ref={value === 'all' ? allTabRef : undefined} type="button" role="tab" aria-selected={filter === value} tabIndex={filter === value ? 0 : -1} className={filter === value ? 'is-active' : ''} onClick={() => setFilter(value)}>{filterLabel(value)}</button>)}</div>
     </div>
 
     {analysisError && <div className="analysis-message analysis-message--error" role="alert"><strong>分析未完成</strong><p>{analysisError}</p><button type="button" className="secondary-button" onClick={runAnalysis}>重试</button></div>}
@@ -286,7 +287,10 @@ export function PitfallsView({ initialPitfallId, initialTopicId, initialMatchId 
 
     {loadError && <div className="empty-state" role="alert"><h3>加载失败</h3><p>{loadError}</p><button type="button" onClick={() => setRevision((value) => value + 1)}>重新加载</button></div>}
     {loading && <div className="empty-state" role="status"><h3>正在加载踩坑记录…</h3></div>}
-    {!loading && !loadError && items.length === 0 && <div className="empty-state"><h3>{summary.total === 0 ? '还没有踩坑记录' : '当前筛选下没有记录'}</h3><p>{summary.total === 0 ? '在上方记下第一条踩坑。' : '试试其他筛选条件。'}</p></div>}
+    {!loading && !loadError && items.length === 0 && <div className="empty-state">
+      <h3>{summary.total === 0 ? '还没有踩坑记录' : '当前筛选下没有记录'}</h3>
+      {summary.total > 0 && filter !== 'all' && <button type="button" onClick={() => { setFilter('all'); allTabRef.current?.focus({ preventScroll: true }) }}>清除筛选</button>}
+    </div>}
 
     {!loading && !loadError && items.length > 0 && <div className="pitfall-timeline">{items.map((item, motionIndex) => <article id={`pitfall-${item.id}`} tabIndex={-1} className="pitfall-entry timeline-motion-item" data-motion-index={motionIndex} style={{ '--motion-index': motionIndex } as CSSProperties} key={item.id}>
       <div className="pitfall-entry__date"><time dateTime={item.occurred_date}>{formatCalendarDate(item.occurred_date)}</time></div>

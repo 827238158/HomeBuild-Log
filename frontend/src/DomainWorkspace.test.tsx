@@ -540,8 +540,8 @@ describe('DomainWorkspace', () => {
     render(<TestDomainWorkspace refreshKey={0} />)
 
     expect(await screen.findByText('待处理 0 条 · 已生成 0 条 · 已忽略 1 条')).toBeTruthy()
-    expect(screen.getByText('候选均已忽略，可按需重新分析。')).toBeTruthy()
-    expect(screen.queryByText('暂未识别，原始文字已经保留。')).toBeNull()
+    expect(screen.getByRole('button', { name: '重新分析' })).toBeTruthy()
+    expect(screen.queryByText('未识别到候选记录。')).toBeNull()
     expect(screen.queryByLabelText('标题')).toBeNull()
   })
 
@@ -569,12 +569,18 @@ describe('DomainWorkspace', () => {
       .toMatchObject({ record_type: 'issue', completed_at: '2026-06-30', actual_result: '已经验收' })
   })
 
-  it('没有已有候选时不会静默触发重新分析', async () => {
+  it('没有已有候选时等待手动分析，完成后才显示无结果', async () => {
     vi.mocked(api.getLatestCandidateBundle).mockResolvedValue(null)
+    vi.mocked(api.createExtraction).mockResolvedValue({ ...explicitBundle, suggestions: [] })
     render(<TestDomainWorkspace refreshKey={0} />)
 
-    expect(await screen.findByText('暂未识别，原始文字已经保留。')).toBeTruthy()
+    await waitFor(() => expect(api.getLatestCandidateBundle).toHaveBeenCalledWith(source.id))
+    const analyze = await screen.findByRole('button', { name: '分析' })
+    expect(screen.queryByText('未识别到候选记录。')).toBeNull()
     expect(api.createExtraction).not.toHaveBeenCalled()
+    fireEvent.click(analyze)
+    expect(await screen.findByText('未识别到候选记录。')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '重新分析' })).toBeTruthy()
   })
 
   it.each([

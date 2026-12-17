@@ -137,10 +137,10 @@ it('合并已引用的重复商家，搜索仍可选择同组档案，取消时�
   render(<ArchivesView initialType="vendors" />)
   await screen.findByText('2 条关联记录')
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索商家' }), { target: { value: '旧联系方式' } })
-  const openMerge = screen.getByRole('button', { name: /合并重复商家.*旧联系方式/ })
+  const openMerge = screen.getByRole('button', { name: /合并商家.*旧联系方式/ })
   fireEvent.click(openMerge)
-  let form = screen.getByRole('form', { name: '合并重复档案' })
-  expect(document.activeElement).toBe(form)
+  let form = screen.getByRole('form', { name: '合并档案' })
+  expect(document.activeElement).toBe(within(form).getByRole('combobox'))
   expect(within(form).getByText('宁华石膏线 · 新联系方式')).toBeTruthy()
   expect(within(form).getByText('4 条关联记录')).toBeTruthy()
   fireEvent.click(within(form).getByRole('button', { name: '取消' }))
@@ -148,14 +148,14 @@ it('合并已引用的重复商家，搜索仍可选择同组档案，取消时�
   expect(api.mergeArchive).not.toHaveBeenCalled()
 
   fireEvent.click(openMerge)
-  form = screen.getByRole('form', { name: '合并重复档案' })
+  form = screen.getByRole('form', { name: '合并档案' })
   const confirm = within(form).getByRole('button', { name: '确认合并' })
   fireEvent.click(confirm)
   expect(await within(form).findByRole('alert')).toHaveProperty('textContent', '档案暂时无法合并。')
   expect(within(form).getByText('宁华石膏线 · 新联系方式')).toBeTruthy()
   fireEvent.click(confirm)
   expect(await screen.findByText('已保留商家“宁华石膏线”，已迁移 2 条记录的引用。')).toBeTruthy()
-  expect(api.mergeArchive).toHaveBeenLastCalledWith('vendors', 'source', 'target')
+  expect(api.mergeArchive).toHaveBeenLastCalledWith('vendors', 'source', 'target', false)
   expect(screen.queryByText('宁华石膏线 · 旧联系方式')).toBeNull()
   const retainedRow = (await screen.findByText('宁华石膏线 · 新联系方式')).closest('li')
   await waitFor(() => expect(document.activeElement).toBe(retainedRow))
@@ -166,11 +166,55 @@ it('有多份可保留的档案时要求明确选择', async () => {
     id: String(index), name: '商家', contact, duplicate: true, duplicate_group: 'same', record_count: index,
   })))
   render(<ArchivesView initialType="vendors" />)
-  fireEvent.click(await screen.findByRole('button', { name: '合并重复商家 商家 · 甲' }))
-  const form = screen.getByRole('form', { name: '合并重复档案' })
+  fireEvent.click(await screen.findByRole('button', { name: '合并商家 商家 · 甲' }))
+  const form = screen.getByRole('form', { name: '合并档案' })
   const confirm = within(form).getByRole('button', { name: '确认合并' })
   expect(confirm).toHaveProperty('disabled', true)
-  fireEvent.change(within(form).getByRole('combobox'), { target: { value: '2' } })
+  fireEvent.click(within(form).getByRole('combobox'))
+  fireEvent.click(screen.getByRole('option', { name: '商家 · 丙 · 2 条关联记录' }))
   expect(confirm).toHaveProperty('disabled', false)
   expect(api.mergeArchive).not.toHaveBeenCalled()
+})
+
+it('搜索到绿联后，可从完整商家档案中搜索网购商家并明确确认合并', async () => {
+  const source = { id: 'ugreen', name: '绿联' }
+  const target = { id: 'online', name: '网购商家' }
+  vi.mocked(api.listEntities).mockResolvedValue([source, target])
+  vi.mocked(api.mergeArchive).mockImplementationOnce(async () => {
+    vi.mocked(api.listEntities).mockResolvedValue([target])
+    return { item: target, moved_record_count: 3 }
+  })
+  render(<ArchivesView initialType="vendors" />)
+  await screen.findByText('绿联')
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索商家' }), { target: { value: '绿联' } })
+  expect(screen.queryByText('网购商家')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '合并商家 绿联' }))
+  const form = screen.getByRole('form', { name: '合并档案' })
+  const confirm = within(form).getByRole('button', { name: '确认合并' })
+  expect(confirm).toHaveProperty('disabled', true)
+  fireEvent.click(within(form).getByRole('combobox'))
+  expect(screen.queryByRole('option', { name: '绿联' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '新增商家' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索保留档案' }), { target: { value: '网购' } })
+  fireEvent.click(screen.getByRole('option', { name: '网购商家' }))
+  expect(within(form).getByText(/合并会移除「绿联」/)).toBeTruthy()
+  expect(api.mergeArchive).not.toHaveBeenCalled()
+  fireEvent.click(confirm)
+  expect(await screen.findByText('已保留商家“网购商家”，已迁移 3 条记录的引用。')).toBeTruthy()
+  expect(api.mergeArchive).toHaveBeenCalledWith('vendors', 'ugreen', 'online', true)
+  expect(screen.queryByText('绿联')).toBeNull()
+})
+
+it('空间的保留档案排除不同类型和下级空间，并显示完整空间路径', async () => {
+  vi.mocked(api.listSpaces).mockResolvedValue([
+    { id: 'house', name: '全屋', kind: 'house', parent_id: null },
+    { id: 'source', name: '客厅', kind: 'room', parent_id: 'house' },
+    { id: 'child', name: '儿童区', kind: 'room', parent_id: 'source' },
+    { id: 'surface', name: '墙面', kind: 'surface', parent_id: 'source' },
+    { id: 'target', name: '起居室', kind: 'room', parent_id: 'house' },
+  ])
+  render(<ArchivesView initialType="spaces" />)
+  fireEvent.click(await screen.findByRole('button', { name: '合并空间 全屋 / 客厅' }))
+  fireEvent.click(screen.getByRole('combobox'))
+  expect(within(screen.getByRole('listbox')).getAllByRole('option').map(option => option.textContent)).toEqual(['全屋 / 起居室'])
 })

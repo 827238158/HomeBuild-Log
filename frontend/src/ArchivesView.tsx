@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArchiveCreate, archiveItemLabel, archiveLabels, archiveSearchText, normalizeArchiveText,
+  ArchiveCreate, ArchivePicker, archiveItemLabel, archiveLabels, archiveSearchText, normalizeArchiveText,
   type ArchiveItem, type ArchiveType,
 } from './ArchiveFields'
 import { deleteEntity, deleteSpace, listEntities, listSpaces, mergeArchive } from './domainApi'
@@ -9,6 +9,14 @@ import { useNavigationGuard } from './navigationGuard'
 import './archives-view.css'
 
 const categories: ArchiveType[] = ['vendors', 'materials', 'participants', 'spaces', 'stages']
+
+function shareDuplicateGroup(source: ArchiveItem, target: ArchiveItem) {
+  return typeof source.duplicate_group === 'string' && source.duplicate_group === target.duplicate_group
+}
+
+function recordCountLabel(item: ArchiveItem) {
+  return typeof item.record_count === 'number' ? `${item.record_count} 条关联记录` : undefined
+}
 
 export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   const [type, setType] = useState(initialType)
@@ -29,7 +37,6 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   const addButton = useRef<HTMLButtonElement>(null)
   const createArea = useRef<HTMLDivElement>(null)
   const mergeForm = useRef<HTMLFormElement>(null)
-  const mergeSelect = useRef<HTMLSelectElement>(null)
   const mergeTrigger = useRef<HTMLButtonElement>(null)
   const label = archiveLabels[type]
   const pendingAction = deleting || merging
@@ -57,12 +64,13 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   }, [creating])
 
   useEffect(() => {
-    if (mergeSourceId) (mergeSelect.current ?? mergeForm.current)?.focus({ preventScroll: true })
+    if (mergeSourceId) mergeForm.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
   }, [mergeSourceId])
 
   const spaces = type === 'spaces' ? items : undefined
   const rootCount = spaces?.filter(item => item.kind === 'house' && item.parent_id == null).length ?? 0
   const parentIds = new Set(spaces?.map(item => item.parent_id))
+  const spacesById = new Map(spaces?.map(item => [item.id, item]))
   const search = normalizeArchiveText(query).split(' ').filter(Boolean)
   const visible = items.filter(item => {
     const searchable = archiveSearchText(type, item, spaces)
@@ -111,11 +119,18 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
     }
   }
 
-  function mergeTargets(source: ArchiveItem) {
-    if (typeof source.duplicate_group !== 'string') return []
-    // 搜索只筛选展示行，同组保留项仍从完整档案列表选择。
-    return items.filter(item => item.id !== source.id && item.duplicate_group === source.duplicate_group
-      && (type !== 'spaces' || item.kind === source.kind))
+  function canMergeInto(source: ArchiveItem, target: ArchiveItem) {
+    if (source.id === target.id) return false
+    if (type !== 'spaces') return true
+    if (source.kind !== target.kind || (rootCount === 1 && source.kind === 'house' && source.parent_id == null)) return false
+    const visited = new Set([target.id])
+    let parentId = target.parent_id
+    while (typeof parentId === 'string') {
+      if (parentId === source.id || visited.has(parentId)) return false
+      visited.add(parentId)
+      parentId = spacesById.get(parentId)?.parent_id
+    }
+    return true
   }
 
   function closeMerge(restoreFocus = false) {
@@ -124,14 +139,14 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
     if (restoreFocus) requestAnimationFrame(() => mergeTrigger.current?.focus({ preventScroll: true }))
   }
 
-  async function merge(event: FormEvent<HTMLFormElement>, source: ArchiveItem) {
+  async function merge(event: FormEvent<HTMLFormElement>, source: ArchiveItem, target: ArchiveItem | undefined) {
     event.preventDefault()
-    if (pendingAction || loading || loadError || !mergeTargets(source).some(item => item.id === mergeTargetId)) return
+    if (pendingAction || loading || loadError || !target || !canMergeInto(source, target)) return
     setMerging(true)
     setActionError('')
     setFeedback('')
     try {
-      const { item, moved_record_count } = await mergeArchive(type, source.id, mergeTargetId)
+      const { item, moved_record_count } = await mergeArchive(type, source.id, target.id, !shareDuplicateGroup(source, target))
       setItems(current => current.filter(row => row.id !== source.id).map(row => row.id === item.id ? item : row))
       closeMerge()
       locate(item, `已保留${label}“${item.name}”，已迁移 ${moved_record_count} 条记录的引用。`)
@@ -181,8 +196,9 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
         const hasChildren = parentIds.has(item.id)
         const itemLabel = archiveItemLabel(type, item, spaces)
         const located = item.id === locatedId
-        const targets = mergeTargets(item)
         const mergeOpen = mergeSourceId === item.id
+        // 页面搜索只筛选展示行，保留档案可从完整列表中搜索。
+        const targets = mergeOpen ? items.filter(target => canMergeInto(item, target)) : []
         const selectedTarget = mergeOpen ? targets.find(target => target.id === mergeTargetId) : undefined
         const actionsDisabled = pendingAction || creating || loading || !!loadError || !!mergeSourceId
         return <li key={item.id} ref={located ? locatedRow : undefined} tabIndex={located ? -1 : undefined}
@@ -196,33 +212,27 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
             {item.duplicate === true && typeof item.notes === 'string' && item.notes.trim() && <small className="muted">{item.notes}</small>}
           </div>
           <div className="archives-view__actions">
-            {targets.length > 0 && <button type="button" className="secondary-button" aria-expanded={mergeOpen}
-              aria-label={`合并重复${label} ${itemLabel}`} disabled={actionsDisabled} onClick={event => {
+            {items.some(target => canMergeInto(item, target)) && <button type="button" className="secondary-button" aria-expanded={mergeOpen}
+              aria-label={`合并${label} ${itemLabel}`} disabled={actionsDisabled} onClick={event => {
+                const duplicates = items.filter(target => canMergeInto(item, target) && shareDuplicateGroup(item, target))
                 mergeTrigger.current = event.currentTarget
                 setMergeSourceId(item.id)
-                setMergeTargetId(targets.length === 1 ? targets[0].id : '')
+                setMergeTargetId(duplicates.length === 1 ? duplicates[0].id : '')
                 setActionError('')
                 setFeedback('')
-              }}>合并重复</button>}
+              }}>合并</button>}
             {systemRoot ? <small className="muted">系统根空间不可删除</small> : hasChildren ? <small className="muted">含下级空间，无法删除</small>
               : <button type="button" className="danger-button" aria-label={`删除${itemLabel}`} disabled={actionsDisabled} onClick={() => void remove(item)}>删除</button>}
           </div>
-          {mergeOpen && <form ref={mergeForm} tabIndex={-1} className="archives-view__merge" aria-label="合并重复档案" onSubmit={event => void merge(event, item)}>
-            {targets.length === 1 ? <p className="archives-view__retained">
-              <strong>保留档案</strong>
-              <span>{archiveItemLabel(type, targets[0], spaces)}</span>
-              <small className="muted">{String(targets[0].record_count)} 条关联记录</small>
-            </p> : <label className="field-stack">
-              <span>保留档案</span>
-              <select ref={mergeSelect} value={mergeTargetId} disabled={pendingAction} required onChange={event => setMergeTargetId(event.target.value)}>
-                <option value="">选择要保留的档案</option>
-                {targets.map(target => <option key={target.id} value={target.id}>
-                  {archiveItemLabel(type, target, spaces)} · {String(target.record_count)} 条关联记录
-                </option>)}
-              </select>
-            </label>}
+          {mergeOpen && <form ref={mergeForm} className="archives-view__merge" aria-label="合并档案" onSubmit={event => void merge(event, item, selectedTarget)}>
+            <ArchivePicker type={type} label="保留档案" options={targets} spaces={spaces} value={mergeTargetId}
+              required disabled={pendingAction} allowCreate={false} describeOption={recordCountLabel} onChange={ids => {
+                setMergeTargetId(ids[0] ?? '')
+                setActionError('')
+              }} />
+            {selectedTarget && recordCountLabel(selectedTarget) && <small className="muted">{recordCountLabel(selectedTarget)}</small>}
             {typeof selectedTarget?.notes === 'string' && selectedTarget.notes.trim() && <p className="muted">{selectedTarget.notes}</p>}
-            <p>合并后，上方档案将被移除，原有引用{hasChildren ? '和下级空间' : ''}会转到保留档案。</p>
+            <p>合并会移除「{itemLabel}」，原有引用{hasChildren ? '和下级空间' : ''}会转到{selectedTarget ? `「${archiveItemLabel(type, selectedTarget, spaces)}」` : '保留档案'}。</p>
             {actionError && <p role="alert">{actionError}</p>}
             <div className="archives-view__actions">
               <button type="button" className="secondary-button" disabled={pendingAction} onClick={() => { closeMerge(true); setActionError('') }}>取消</button>

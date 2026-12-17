@@ -83,7 +83,7 @@ describe('App', () => {
     })))
     render(<App />)
 
-    const input = await screen.findByPlaceholderText('记录今天发生的事情…') as HTMLTextAreaElement
+    const input = await screen.findByLabelText('写下今天的情况') as HTMLTextAreaElement
     const quickTab = screen.getByRole('tab', { name: '快速记录' })
     const reviewTab = screen.getByRole('tab', { name: '待整理' })
     const tabs = screen.getByRole('tablist', { name: '录入工作区' })
@@ -111,7 +111,7 @@ describe('App', () => {
       return Promise.resolve({ ok: true, json: async () => String(input).endsWith('/sources') ? [] : { status: 'ok' } })
     }))
     render(<App />)
-    const input = await screen.findByPlaceholderText('记录今天发生的事情…')
+    const input = await screen.findByLabelText('写下今天的情况')
     fireEvent.change(input, { target: { value: '原草稿' } })
     const saveButton = screen.getByRole('button', { name: '保存记录' })
     expect(saveButton.getAttribute('data-state')).toBe('idle')
@@ -142,7 +142,7 @@ describe('App', () => {
       return Promise.resolve({ ok: true, json: async () => String(input).endsWith('/sources') ? [] : { status: 'ok' } })
     }))
     const view = render(<App />)
-    const input = await screen.findByPlaceholderText('记录今天发生的事情…')
+    const input = await screen.findByLabelText('写下今天的情况')
     const review = screen.getByRole('button', { name: '去整理这条记录' }) as HTMLButtonElement
     expect(review.disabled).toBe(true)
     expect(view.container.querySelector('.capture-next-step')).toBeNull()
@@ -211,7 +211,7 @@ describe('App', () => {
       return Promise.resolve({ ok: true, json: async () => String(input).endsWith('/sources') ? [] : { status: 'ok' } })
     }))
     render(<App />)
-    const input = await screen.findByPlaceholderText('记录今天发生的事情…') as HTMLTextAreaElement
+    const input = await screen.findByLabelText('写下今天的情况') as HTMLTextAreaElement
     fireEvent.change(input, { target: { value: '待重试的现场记录' } })
     fireEvent.click(screen.getByRole('button', { name: '保存记录' }))
 
@@ -238,7 +238,7 @@ describe('App', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     render(<App />)
-    const input = await screen.findByPlaceholderText('记录今天发生的事情…')
+    const input = await screen.findByLabelText('写下今天的情况')
     const fileInput = screen.getByLabelText(/附件/)
     fireEvent.change(input, { target: { value: '旧来源' } })
     fireEvent.change(fileInput, { target: { files: [new File(['old'], 'old.png', { type: 'image/png' })] } })
@@ -472,7 +472,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByText('随手记与整理')
     expect(screen.queryByText('保存并分析')).toBeNull()
-    fireEvent.change(screen.getByPlaceholderText('记录今天发生的事情…'), {
+    fireEvent.change(screen.getByLabelText('写下今天的情况'), {
       target: { value: '现场记录' },
     })
     fireEvent.change(screen.getByLabelText(/附件/), {
@@ -534,7 +534,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('随手记与整理')
-    fireEvent.change(screen.getByPlaceholderText('记录今天发生的事情…'), {
+    fireEvent.change(screen.getByLabelText('写下今天的情况'), {
       target: { value: '带附件记录' },
     })
     fireEvent.change(screen.getByLabelText(/附件/), {

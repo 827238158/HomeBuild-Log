@@ -146,9 +146,10 @@ export function ReferenceCreateDialog({ title, onClose, children }: {
   </div>, document.body)
 }
 
-export function ArchivePicker({ type, label, options, spaces, value, onChange, disabled = false, required = false }: {
+export function ArchivePicker({ type, label, options, spaces, value, onChange, disabled = false, required = false, allowCreate = true, describeOption }: {
   type: ArchiveType; label: string; options: ArchiveItem[]; spaces?: ArchiveItem[]
   value: string | string[]; onChange: (ids: string[]) => void; disabled?: boolean; required?: boolean
+  allowCreate?: boolean; describeOption?: (item: ArchiveItem) => string | undefined
 }) {
   const multi = Array.isArray(value)
   const selectedIds = Array.isArray(value) ? value : value ? [value] : []
@@ -162,17 +163,20 @@ export function ArchivePicker({ type, label, options, spaces, value, onChange, d
   const [invalid, setInvalid] = useState(false)
   const { id, open, toggleMenu, openMenu, closeMenu, focusTrigger } = useDropdown({ rootRef, triggerRef, menuRef, disabled })
   const style = useDropdownPosition(triggerRef, open, 320, 240)
-  const all = [...options, ...added.filter(item => !options.some(option => option.id === item.id))]
-  const hierarchy = type === 'spaces' ? all : spaces
+  const all = allowCreate ? [...options, ...added.filter(item => !options.some(option => option.id === item.id))] : options
+  const hierarchy = spaces ?? (type === 'spaces' ? all : undefined)
   const selected = all.filter(item => selectedIds.includes(item.id))
   const summary = selectedIds.length === 0 ? (multi ? '请选择（可多选）' : type === 'stages' ? '未选择' : '请选择') :
     selected.length === selectedIds.length && selected.length <= 2 ? selected.map(item => archiveItemLabel(type, item, hierarchy)).join('、') :
       multi ? `已选择 ${selectedIds.length} 项` : '已选档案'
   const filtered = all.filter(item => archiveSearchText(type, item, hierarchy).includes(normalizeArchiveText(query)))
 
-  useEffect(() => subscribeArchiveCreated((category, item) => {
-    if (category === type) setAdded(items => [...items.filter(option => option.id !== item.id), item])
-  }), [type])
+  useEffect(() => {
+    if (!allowCreate) return
+    return subscribeArchiveCreated((category, item) => {
+      if (category === type) setAdded(items => [...items.filter(option => option.id !== item.id), item])
+    })
+  }, [allowCreate, type])
   useEffect(() => { if (open) searchRef.current?.focus({ preventScroll: true }); else setQuery('') }, [open])
   useEffect(() => { if (selectedIds.length) setInvalid(false) }, [selectedIds.length])
 
@@ -222,12 +226,12 @@ export function ArchivePicker({ type, label, options, spaces, value, onChange, d
     </div>
     {open && createPortal(<div ref={menuRef} className="multi-select-options dropdown-portal association-options archive-picker__menu" style={style} onKeyDown={onMenuKeyDown}>
       <input ref={searchRef} type="search" aria-label={`搜索${label}`} placeholder={`搜索${label}`} value={query} onChange={event => setQuery(event.target.value)} />
-      <button className="secondary-button archive-picker__add" type="button" onClick={() => { setNewName(query); closeMenu(true) }}>新增{archiveLabels[type]}</button>
+      {allowCreate && <button className="secondary-button archive-picker__add" type="button" onClick={() => { setNewName(query); closeMenu(true) }}>新增{archiveLabels[type]}</button>}
       <div id={`${id}-options`} role="listbox" aria-label={label} aria-multiselectable={multi || undefined} aria-required={required || undefined} className="archive-picker__list">
         {!multi && (type === 'stages' || (!required && value)) && <button type="button" role="option" aria-selected={false} onClick={() => { onChange([]); closeMenu(true) }}>{type === 'stages' ? '未选择' : '清除选择'}</button>}
         {filtered.map(item => multi
           ? <label key={item.id} role="option" aria-selected={selectedIds.includes(item.id)}><input type="checkbox" aria-label={item.name} aria-description={archiveItemLabel(type, item, hierarchy)} checked={selectedIds.includes(item.id)} onChange={() => selectedIds.includes(item.id) ? onChange(selectedIds.filter(value => value !== item.id)) : onChange([...selectedIds, item.id])} /><span className="multi-select-option__name">{archiveItemLabel(type, item, hierarchy)}</span></label>
-          : <button key={item.id} type="button" role="option" aria-selected={selectedIds.includes(item.id)} onClick={() => pick(item)}>{archiveItemLabel(type, item, hierarchy)}</button>)}
+          : <button key={item.id} type="button" role="option" aria-selected={selectedIds.includes(item.id)} onClick={() => pick(item)}>{[archiveItemLabel(type, item, hierarchy), describeOption?.(item)].filter(Boolean).join(' · ')}</button>)}
       </div>
       {!filtered.length && <p>{query ? '没有匹配的档案' : '暂无可选档案'}</p>}
     </div>, document.body)}

@@ -332,7 +332,7 @@ it('新增调研默认收起，收起保留草稿，成功关闭并展示详情'
   vi.mocked(api.listResearch).mockResolvedValue({ items: [], summary: { total: 0, collecting: 0, comparing: 0, archived: 0 } })
   vi.mocked(api.createResearch).mockResolvedValue(topic('new'))
   render(<ResearchView />)
-  await screen.findByText('还没有调研事项，从上方记下第一个问题。')
+  await screen.findByText('还没有调研事项。')
   expect(screen.queryByLabelText('随手记一个问题')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '新增调研' }))
   fireEvent.change(screen.getByLabelText('随手记一个问题'), { target: { value: '比较智能开关' } })
@@ -353,7 +353,7 @@ it('从主题进入自动展开创建，保存中不能收起', async () => {
   let finish!: (value: api.ResearchTopic) => void
   vi.mocked(api.createResearch).mockReturnValue(new Promise(resolve => { finish = resolve }))
   render(<ResearchView initialTopicId="theme" />)
-  await screen.findByText('还没有调研事项，从上方记下第一个问题。')
+  await screen.findByText('还没有调研事项。')
   fireEvent.change(screen.getByLabelText('随手记一个问题'), { target: { value: '确认开关方案' } })
   await chooseContext()
   fireEvent.click(screen.getByRole('button', { name: '记下问题' }))
@@ -472,7 +472,7 @@ describe('快速新增调研语音标题', () => {
   afterEach(() => vi.unstubAllGlobals())
   const openCapture = async () => {
     render(<ResearchView />)
-    await screen.findByText('还没有调研事项，从上方记下第一个问题。')
+    await screen.findByText('还没有调研事项。')
     fireEvent.click(screen.getByRole('button', { name: '新增调研' }))
   }
   const transcribe = async () => {
@@ -520,7 +520,7 @@ describe('快速新增调研语音标题', () => {
     fireEvent.submit(screen.getByRole('button', { name: '记下问题' }).closest('form')!)
     expect(api.createResearch).not.toHaveBeenCalled()
     await act(async () => resolve({ text: '智能开关\n和普通开关', duration_ms: 100 }))
-    expect(screen.getByPlaceholderText('想到什么先记下来，之后再调研')).toHaveProperty('value', '比较 智能开关 和普通开关')
+    expect(screen.getByRole('textbox', { name: '随手记一个问题' })).toHaveProperty('value', '比较 智能开关 和普通开关')
     fireEvent.click(screen.getByRole('button', { name: '记下问题' }))
     await screen.findByRole('heading', { name: '主题voice' })
     expect(api.createResearch).toHaveBeenCalledWith('比较 智能开关 和普通开关', [], expect.objectContaining({ space_ids: ['kitchen'], stage_id: 'stage' }))
@@ -531,7 +531,7 @@ describe('快速新增调研语音标题', () => {
     await openCapture()
     fireEvent.change(screen.getByLabelText('随手记一个问题'), { target: { value: '原问题' } })
     await transcribe()
-    expect(screen.getByPlaceholderText('想到什么先记下来，之后再调研')).toHaveProperty('value', '原问题')
+    expect(screen.getByRole('textbox', { name: '随手记一个问题' })).toHaveProperty('value', '原问题')
     expect(screen.getByLabelText('待修正的语音结果')).toHaveProperty('value', '语'.repeat(201))
     expect(screen.getByRole('button', { name: '记下问题' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
@@ -540,7 +540,7 @@ describe('快速新增调研语音标题', () => {
     expect(screen.getByRole('button', { name: '记下问题' })).toHaveProperty('disabled', true)
     fireEvent.change(screen.getByLabelText('待修正的语音结果'), { target: { value: '补充\n问题' } })
     fireEvent.click(screen.getByRole('button', { name: '应用文字' }))
-    expect(screen.getByPlaceholderText('想到什么先记下来，之后再调研')).toHaveProperty('value', '原问题 补充 问题')
+    expect(screen.getByRole('textbox', { name: '随手记一个问题' })).toHaveProperty('value', '原问题 补充 问题')
     expect(screen.queryByLabelText('待修正的语音结果')).toBeNull()
     expect(screen.getByRole('button', { name: '记下问题' })).toHaveProperty('disabled', false)
   })

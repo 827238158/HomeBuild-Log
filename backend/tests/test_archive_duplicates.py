@@ -118,10 +118,13 @@ def _legacy_archive(client, archive_model, **fields):
     return archive_id
 
 
-def _merge(client, archive_type, source_id, target_id):
+def _merge(client, archive_type, source_id, target_id, *, allow_distinct=False):
     return client.post(
         f"/api/v1/archives/{archive_type}/merge",
-        json={"source_id": source_id, "target_id": target_id},
+        json={
+            "source_id": source_id, "target_id": target_id,
+            **({"allow_distinct": True} if allow_distinct else {}),
+        },
     )
 
 
@@ -143,13 +146,16 @@ def _get_record(client, record_id):
     return response.json()
 
 
-def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit():
+@pytest.mark.parametrize("distinct", [False, True])
+def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit(distinct):
     client = _client()
+    source_name = "绿联" if distinct else "ＡＢ　石膏线"
+    target_name = "网购商家" if distinct else "ab 石膏线"
     target = client.post("/api/v1/vendors", json={
-        "name": "ab 石膏线", "contact": "门店电话 123", "notes": "展厅报价",
+        "name": target_name, "contact": "门店电话 123", "notes": "展厅报价",
     }).json()
     source_id = _legacy_archive(
-        client, Vendor, name="ＡＢ　石膏线", contact="施工电话 456", notes="安装备注",
+        client, Vendor, name=source_name, contact="施工电话 456", notes="安装备注",
     )
 
     def payment(vendor_id, amount_minor):
@@ -166,11 +172,26 @@ def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit():
     for vendor_id in (source_id, target["id"]):
         assert client.delete(f"/api/v1/vendors/{vendor_id}").status_code == 409
 
-    merged = _merge(client, "vendors", source_id, target["id"])
+    source = client.post("/api/v1/sources", json={"original_text": "今天付了150元材料款。"})
+    assert source.status_code == 201, source.text
+    extraction = client.post(f"/api/v1/sources/{source.json()['id']}/extractions?engine=local")
+    assert extraction.status_code == 201, extraction.text
+    bundle_id = extraction.json()["id"]
+    with Session(client.app.state.engine) as db:
+        bundle = db.get(CandidateBundle, bundle_id)
+        content = bundle.bundle_json
+        first, *rest = content["suggestions"]
+        candidate = {**first, "payload": {**first["payload"], "vendor_id": source_id}}
+        bundle.bundle_json = {**content, "suggestions": [candidate, *rest]}
+        version = bundle.version
+        db.commit()
+
+    merged = _merge(client, "vendors", source_id, target["id"], allow_distinct=distinct)
     assert merged.status_code == 200, merged.text
     result = merged.json()
     assert result["moved_record_count"] == 1
     assert result["item"]["id"] == target["id"]
+    assert result["item"]["name"] == target_name
     assert result["item"]["contact"] == target["contact"]
     for text in ("展厅报价", "安装备注", "施工电话 456"):
         assert text in result["item"]["notes"]
@@ -184,6 +205,13 @@ def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit():
     assert moved["amount_minor"] == from_source["amount_minor"]
     assert moved["source_refs"] == from_source["source_refs"]
     assert _get_record(client, from_target["id"]) == from_target
+    ledger = client.get("/api/v1/ledger/summary").json()
+    assert ledger["analytics"]["vendor_distribution"] == [
+        {"key": target_name, "label": target_name, "value": 23000},
+    ]
+    candidate_bundle = client.get(f"/api/v1/candidate-bundles/{bundle_id}").json()
+    assert candidate_bundle["version"] == version + 1
+    assert candidate_bundle["suggestions"][0]["payload"]["vendor_id"] == target["id"]
     stale = client.patch(f"/api/v1/records/{moved['id']}", json={
         "record_type": "ledger", "expected_version": from_source["version"], "vendor_id": source_id,
     })
@@ -195,8 +223,10 @@ def test_merge_two_referenced_vendors_preserves_ledger_and_rejects_stale_edit():
             AuditEntry.action == "merge", AuditEntry.target_table == "vendors",
         )).one()
         assert audit.target_id == audit.before_json["id"] == source_id
+        assert audit.before_json["name"] == source_name
         assert audit.after_json["retained_archive"]["id"] == target["id"]
         assert audit.after_json["record_ids"] == [from_source["id"]]
+        assert audit.after_json["candidate_bundle_ids"] == [bundle_id]
 
 
 @pytest.mark.parametrize(
@@ -288,7 +318,7 @@ def test_archive_merge_reassigns_referenced_stage_and_retains_target_order():
     assert reloaded["version"] == record["version"] + 1
 
 
-@pytest.mark.parametrize("child_collision", [False, True])
+@pytest.mark.parametrize("child_collision", [None, "墙面", "　墙面 "])
 def test_archive_merge_reparents_spaces_or_leaves_colliding_children_intact(child_collision):
     client = _client()
     record_context(client)
@@ -297,7 +327,7 @@ def test_archive_merge_reparents_spaces_or_leaves_colliding_children_intact(chil
     source_id = _legacy_archive(client, Space, name="ＡＢ　房间", kind="room", parent_id=parent_id)
     child_id = _legacy_archive(client, Space, name="墙面", kind="surface", parent_id=source_id)
     if child_collision:
-        _legacy_archive(client, Space, name="墙面", kind="surface", parent_id=target_id)
+        _legacy_archive(client, Space, name=child_collision, kind="surface", parent_id=target_id)
     record = _record_issue(client, space_ids=[target_id, source_id, child_id])
 
     merged = _merge(client, "spaces", source_id, target_id)
@@ -321,8 +351,71 @@ def test_archive_merge_rejects_distinct_specs_self_and_missing_target():
     first = client.post("/api/v1/materials", json={"name": "地砖", "model": "01"}).json()
     second = client.post("/api/v1/materials", json={"name": "地砖", "model": "02"}).json()
     assert _merge(client, "materials", first["id"], second["id"]).status_code == 409
-    assert _merge(client, "materials", first["id"], first["id"]).status_code == 409
-    assert _merge(client, "materials", first["id"], "missing").status_code == 404
+    same = _merge(client, "materials", first["id"], first["id"], allow_distinct=True)
+    missing = _merge(client, "materials", first["id"], "missing", allow_distinct=True)
+    assert same.status_code == 409
+    assert missing.status_code == 404
     assert {row["id"] for row in client.get("/api/v1/materials").json()} == {
         first["id"], second["id"],
     }
+
+
+def test_explicit_material_merge_keeps_target_specs_and_retains_source_values_in_notes():
+    client = _client()
+    source = client.post("/api/v1/materials", json={
+        "name": "釉面砖", "model": "02", "brand": "来源品牌", "notes": "来源规格备注",
+    }).json()
+    target = client.post("/api/v1/materials", json={"name": "地砖", "model": "01"}).json()
+    another = client.post("/api/v1/materials", json={
+        "name": "地砖", "model": "01", "brand": "来源品牌",
+    }).json()
+
+    merged = _merge(client, "materials", source["id"], target["id"], allow_distinct=True)
+    assert merged.status_code == 200, merged.text
+    item = merged.json()["item"]
+    assert (item["id"], item["name"], item["model"], item["brand"]) == (
+        target["id"], "地砖", "01", None,
+    )
+    assert all(value in item["notes"] for value in ("来源规格备注", "型号：02", "品牌：来源品牌"))
+    remaining = {row["id"]: row for row in client.get("/api/v1/materials").json()}
+    assert remaining == {target["id"]: item, another["id"]: another}
+
+
+def test_explicit_space_merge_rejects_descendant_and_allows_ancestor():
+    client = _client()
+    record_context(client)
+    target_id = _legacy_archive(client, Space, name="楼上", kind="room")
+    source_id = _legacy_archive(client, Space, name="储物间", kind="room", parent_id=target_id)
+    child_id = _legacy_archive(client, Space, name="储物间", kind="room", parent_id=source_id)
+    descendant_id = _legacy_archive(client, Space, name="内间", kind="room", parent_id=child_id)
+    record = _record_issue(client, space_ids=[source_id, child_id])
+
+    blocked = _merge(client, "spaces", source_id, descendant_id, allow_distinct=True)
+    assert blocked.status_code == 400, blocked.text
+    assert "循环" in blocked.json()["detail"]
+    assert _get_record(client, record["id"]) == record
+
+    merged = _merge(client, "spaces", source_id, target_id, allow_distinct=True)
+    assert merged.status_code == 200, merged.text
+    rows = {row["id"]: row for row in client.get("/api/v1/spaces").json()}
+    assert source_id not in rows
+    assert rows[child_id]["parent_id"] == target_id
+    assert rows[descendant_id]["parent_id"] == child_id
+    assert set(_get_record(client, record["id"])["space_ids"]) == {target_id, child_id}
+
+
+def test_explicit_space_merge_rejects_different_kind_and_removing_last_root_house():
+    client = _client()
+    record_context(client)
+    root_id = _legacy_archive(client, Space, name="主屋", kind="house")
+    room_id = _legacy_archive(client, Space, name="附属区", kind="room")
+    nonroot_id = _legacy_archive(client, Space, name="分屋", kind="house", parent_id=room_id)
+    before = client.get("/api/v1/spaces").json()
+
+    wrong_kind = _merge(client, "spaces", root_id, room_id, allow_distinct=True)
+    assert wrong_kind.status_code == 409
+    assert "类型不同" in wrong_kind.json()["detail"]
+    last_root = _merge(client, "spaces", root_id, nonroot_id, allow_distinct=True)
+    assert last_root.status_code == 409
+    assert "最后一个根房屋" in last_root.json()["detail"]
+    assert client.get("/api/v1/spaces").json() == before

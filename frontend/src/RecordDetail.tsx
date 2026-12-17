@@ -194,7 +194,7 @@ export function RecordDetail({ recordId, closing, onClose, onChanged, onExitComp
       {error && <p role="alert" className="view-state--error">{error} {!record && <button type="button" onClick={() => setReload(value => value + 1)}>重试读取详情</button>}</p>}
       {!record && !error && <p role="status">正在加载详情…</p>}
       {record && editing ? <section className="detail-edit-section">
-        {remeasuring && <p className="muted">填写本次测量值与日期，保存为新的关联记录。原记录保留。</p>}
+        {remeasuring && <p className="muted">本次测量将另存为关联记录。</p>}
         {resourcesLoading && <p role="status">正在加载编辑选项…</p>}
         {!resourcesReady && !resourcesLoading && <button className="secondary-button" type="button" onClick={() => void loadEditResources()}>重试加载编辑选项</button>}
         {conflict && <RecordConflict key={conflict.version} latest={conflict} draft={payloadForSave(record.record_type, editPayload)} onCancel={() => setConflict(null)} onResolve={(payload, version) => { setEditPayload(payload); setEditVersion(version); setRecord(conflict); setConflict(null); setError(''); setDirty(true) }} />}
@@ -202,7 +202,7 @@ export function RecordDetail({ recordId, closing, onClose, onChanged, onExitComp
         <div className="record-actions"><button className="primary-button" type="button" disabled={busy || voiceBusy || !!conflict || !resourcesReady} onClick={() => void save()}>{busy ? '保存中…' : remeasuring ? '保存本次测量' : '保存修改'}</button><button type="button" disabled={busy} onClick={cancel}>取消</button></div>
       </section> : record && <>
         <span className="record-type-tag">{recordTypeLabels[record.record_type]}</span><h3>{record.title}</h3>
-        {record.record_type === 'ledger' ? <dl className="detail-list"><div><dt>备注</dt><dd className="source-display-text">{record.description?.trim() ? record.description : '未填写'}</dd></div></dl> : <p>{record.description || '暂无补充说明'}</p>}
+        {record.record_type === 'ledger' ? <dl className="detail-list"><div><dt>备注</dt><dd className="source-display-text">{record.description?.trim() ? record.description : '未填写'}</dd></div></dl> : record.description?.trim() && <p>{record.description}</p>}
         <RecordFacts record={record} />
         {record.refund_of_record_id && <div className="detail-record-actions"><button className="secondary-button" type="button" onClick={() => onOpen(record.refund_of_record_id!)}>返回原付款</button></div>}
         {record.record_type === 'research' && <section className="evidence-card"><button className="secondary-button" type="button" onClick={() => onOpenResearch(record.id)}>继续调研</button></section>}

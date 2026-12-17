@@ -186,7 +186,7 @@ describe('分析查询保护', () => {
     await act(async () => latest.resolve(records(0)))
     expect(view.container.querySelector('.records-analytics-dashboard')).toBeNull()
     expect(view.container.querySelector('.records-analytics-content')?.getAttribute('aria-busy')).toBe('false')
-    expect(screen.getByText('录入并确认正式记录后，可按类型、空间和阶段查看趋势。')).toBeTruthy()
+    expect(screen.getByText('暂无符合条件的记录')).toBeTruthy()
   })
 
   it('对应记录每次追加一批，切换标签后从首批重新显示', async () => {
@@ -232,6 +232,16 @@ describe('分析查询保护', () => {
     expect(screen.queryByText('当前按状态筛选，点击取消')).toBeNull()
     fireEvent.click(clear)
     await waitFor(() => expect(api.getRecordsAnalytics).toHaveBeenLastCalledWith(expect.objectContaining({ record_type: 'issue', status: '' })))
+  })
+
+  it('记录类型筛选无结果时可直接清除筛选并聚焦全部', async () => {
+    vi.mocked(api.getRecordsAnalytics).mockImplementation(async filters => records(filters?.record_type ? 0 : 2))
+    render(<RecordsAnalyticsView onOpen={vi.fn()} refreshRevision={0} />)
+    fireEvent.click(screen.getByRole('tab', { name: '待办与问题' }))
+    const empty = (await screen.findByText('暂无符合条件的记录')).parentElement!
+    fireEvent.click(within(empty).getByRole('button', { name: '清除筛选' }))
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '全部' }))
+    expect(await screen.findByText('符合条件的记录')).toBeTruthy()
   })
 
   it('AI范围切换忽略旧统计', async () => {
@@ -288,13 +298,15 @@ describe('分析查询保护', () => {
     expect(screen.queryByRole('button', { name: /展开更多/ })).toBeNull()
   })
 
-  it('概览两类空态始终可见，最近调研也打开调研页', async () => {
+  it('概览两类空态以零计数呈现，最近调研打开调研页', async () => {
     const research = { ...recordsWithCards(1).records[0], record_type: 'research', title: '最近调研' }
     vi.mocked(api.getOverview).mockResolvedValue({ ...overview(0), recent_records: [research] })
     const onOpenResearch = vi.fn()
     render(<OverviewView onOpen={vi.fn()} onOpenResearch={onOpenResearch} refreshRevision={0} />)
-    expect(await screen.findByText('暂无未完成待办与问题。')).toBeTruthy()
-    expect(screen.getByText('暂无未归档调研。')).toBeTruthy()
+    const pendingIssues = await screen.findByRole('region', { name: '未完成待办与问题' })
+    const pendingResearch = screen.getByRole('region', { name: '未归档调研' })
+    expect(within(pendingIssues).getByText('0 项')).toBeTruthy()
+    expect(within(pendingResearch).getByText('0 项')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /最近调研/ }))
     expect(onOpenResearch).toHaveBeenCalledWith(research.id)
   })

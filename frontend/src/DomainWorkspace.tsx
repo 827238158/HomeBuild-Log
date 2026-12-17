@@ -967,11 +967,8 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
             <div className="ai-panel__title-row">
               <h3>智能拆分</h3>
             </div>
-            {sourceId && bundle && (
-              <p className="ai-panel__status">已分析 {bundle.suggestions.length} 条候选记录<span className="model-label">（模型：{bundle.engine}）</span></p>
-            )}
-            {sourceId && !bundle && !analyzing && (
-              <p className="ai-panel__status">暂未分析</p>
+            {sourceId && bundle && !analyzing && (
+              <p className="ai-panel__status">实际模型 <span className="model-label">{bundle.engine}</span></p>
             )}
           </div>
           <div className="ai-panel__actions">
@@ -996,14 +993,12 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
                 void loadSuggestions(sourceId, true).catch((error: unknown) => setMessage(error instanceof Error ? error.message : '分析失败'))
               }}
             >
-              {suggestions.length > 0 ? '重新分析' : '分析'}
+              {bundle ? '重新分析' : '分析'}
             </button>}
           </div>
         </div>
         {bundle?.fallback_reason && <p className="fallback-notice">AI 暂不可用，本地规则已提供建议。原因：{bundle.fallback_reason}</p>}
-        {bundle && <p className="candidate-summary" role="status">待处理 {bundleCounts.pending} 条 · 已生成 {bundleCounts.confirmed} 条 · 已忽略 {bundleCounts.ignored} 条</p>}
-        {!analyzing && sourceId && bundle && bundleCounts.pending === 0 && bundleCounts.ignored > 0 && bundleCounts.confirmed === 0 && <p className="muted">候选均已忽略，可按需重新分析。</p>}
-        {!analyzing && sourceId && (!bundle || bundle.suggestions.length === 0) && <p className="muted">暂未识别，原始文字已经保留。</p>}
+        {bundle && !analyzing && <p className="candidate-summary" role="status">{bundle.suggestions.length === 0 ? '未识别到候选记录。' : `待处理 ${bundleCounts.pending} 条 · 已生成 ${bundleCounts.confirmed} 条 · 已忽略 ${bundleCounts.ignored} 条`}</p>}
         {suggestions.length > 0 && <div className={`candidate-review-layout${mobileDetailOpen ? ' is-detail-open' : ''}`}>
           <div className="candidate-review-list" aria-label="候选记录列表">
             {suggestions.map((item, motionIndex) => {

@@ -332,7 +332,7 @@ export function App() {
           <div className="source-form">
             <h3 id="quick-source-label">写下今天的情况</h3>
             <VoiceInput active={captureTab === 'quick'} onTranscript={(text) => { textVersion.current += 1; setSourceText((current) => current ? `${current}\n${text}` : text) }}>
-              <textarea aria-labelledby="quick-source-label" className="source-input" placeholder="记录今天发生的事情…" value={sourceText} onChange={(e) => { textVersion.current += 1; setSourceText(e.target.value) }} rows={3} />
+              <textarea aria-labelledby="quick-source-label" className="source-input" value={sourceText} onChange={(e) => { textVersion.current += 1; setSourceText(e.target.value) }} rows={3} />
             </VoiceInput>
             <div className="source-actions">
               <label className={`attachment-field${attachment ? ' is-selected' : ''}`}><span className="sr-only">附件（可选，单个文件）</span><input ref={attachmentInput} type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.pdf" onChange={(event) => handleAttachmentChange(event.target.files?.[0] ?? null)} />{!attachment && <span className="attachment-picker"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7.5 10.5 12.6 5.4a3 3 0 0 1 4.2 4.2l-7.2 7.2a5 5 0 0 1-7.1-7.1l7.5-7.5" /></svg>选择图片或 PDF</span>}</label>
@@ -362,9 +362,7 @@ export function App() {
   return (
     <main className="shell shell--auth">
       <section className="hero" aria-labelledby="page-title">
-        <p className="eyebrow">装修事实，留得清楚</p>
         <h1 id="page-title">HomeBuild Log</h1>
-        <p className="summary">本地优先的装修事件与知识管理系统。</p>
 
         {state.kind === 'loading' && (
           <div className="status-card status-card--loading" role="status">

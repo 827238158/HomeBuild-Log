@@ -166,6 +166,7 @@ class NamedEntityUpdate(BaseModel):
 class ArchiveMergeInput(BaseModel):
     source_id: str = Field(min_length=1, max_length=32)
     target_id: str = Field(min_length=1, max_length=32)
+    allow_distinct: bool = False
 
 
 class RelationInput(BaseModel):
@@ -339,9 +340,13 @@ def _validate_parent(db: Session, parent_id: str | None, current_id: str | None 
     if parent is None or parent.project_id != DEFAULT_PROJECT_ID:
         raise HTTPException(status_code=400, detail="父级空间无效。")
     ancestor = parent
+    visited = {parent.id}
     while ancestor.parent_id is not None:
         if ancestor.parent_id == current_id:
             raise HTTPException(status_code=400, detail="空间层级不能形成循环。")
+        if ancestor.parent_id in visited:
+            raise HTTPException(status_code=400, detail="空间父级链无效。")
+        visited.add(ancestor.parent_id)
         ancestor = db.get(Space, ancestor.parent_id)
         if ancestor is None or ancestor.project_id != DEFAULT_PROJECT_ID:
             raise HTTPException(status_code=400, detail="空间父级链无效。")
@@ -390,6 +395,15 @@ def update_space(space_id: str, request: Request, body: SpaceUpdate, user: User)
         db.close()
 
 
+def _another_root_house_exists(db: Session, space_id: str) -> bool:
+    return db.scalar(select(Space.id).where(
+        Space.project_id == DEFAULT_PROJECT_ID,
+        Space.kind == "house",
+        Space.parent_id.is_(None),
+        Space.id != space_id,
+    ).limit(1)) is not None
+
+
 @router.delete("/spaces/{space_id}", status_code=204)
 def delete_space(space_id: str, request: Request, user: User) -> None:
     db = _db(request)
@@ -416,27 +430,19 @@ def delete_space(space_id: str, request: Request, user: User) -> None:
                 status_code=409,
                 detail="该空间已被正式记录使用，请先解除记录关联。",
             )
-        if space.kind == "house" and space.parent_id is None:
-            another_root = db.execute(
-                select(Space.id)
-                .where(
-                    Space.project_id == DEFAULT_PROJECT_ID,
-                    Space.kind == "house",
-                    Space.parent_id.is_(None),
-                    Space.id != space.id,
-                )
-                .limit(1)
-            ).first()
-            if another_root is None:
-                label = (
-                    "系统默认的整套房屋"
-                    if space.id == DEFAULT_ROOT_SPACE_ID
-                    else "最后一个根房屋"
-                )
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"{label}不能删除，请先建立另一个根房屋。",
-                )
+        if (
+            space.kind == "house" and space.parent_id is None
+            and not _another_root_house_exists(db, space.id)
+        ):
+            label = (
+                "系统默认的整套房屋"
+                if space.id == DEFAULT_ROOT_SPACE_ID
+                else "最后一个根房屋"
+            )
+            raise HTTPException(
+                status_code=409,
+                detail=f"{label}不能删除，请先建立另一个根房屋。",
+            )
 
         before = _space_json(space)
         db.delete(space)
@@ -618,14 +624,30 @@ def _merge_archive_candidate_refs(
 def _merge_space_children(db: Session, source: Space, target: Space) -> list[str]:
     if source.kind != target.kind:
         raise HTTPException(status_code=409, detail="空间类型不同，无法合并。")
+    _validate_parent(db, target.id, source.id)
+    if (
+        source.kind == "house" and source.parent_id is None and target.parent_id is not None
+        and not _another_root_house_exists(db, source.id)
+    ):
+        raise HTTPException(status_code=409, detail="最后一个根房屋不能合并到下级房屋。")
     children = db.scalars(select(Space).where(Space.parent_id == source.id)).all()
-    target_children = set(db.scalars(select(Space.name).where(Space.parent_id == target.id)))
-    collisions = sorted(target_children.intersection(child.name for child in children))
+    target_children = {
+        _archive_text(name) for name in db.scalars(select(Space.name).where(
+            Space.parent_id == target.id, Space.id != source.id,
+        ))
+    }
+    collisions = sorted({
+        child.name for child in children if _archive_text(child.name) in target_children
+    })
     if collisions:
         names = "、".join(collisions)
         raise HTTPException(
             status_code=409, detail=f"下级空间重名：{names}。请先调整其名称或上级。",
         )
+    if source.parent_id == target.id and any(child.name == source.name for child in children):
+        # 源与待迁入的子空间同名时先腾出名称，避免事务中间态触发唯一约束。
+        source.parent_id = None
+        db.flush()
     for child in children:
         child.parent_id = target.id
         child.updated_at = _now()
@@ -636,17 +658,22 @@ def _merge_entity_details(archive_type: str, source: Any, target: Any) -> None:
     notes = [target.notes] if target.notes and target.notes.strip() else []
     if source.notes and source.notes.strip() and source.notes not in notes:
         notes.append(source.notes)
-    for field, label in {"contact": "联系方式", "role": "角色"}.items():
+    field_labels = {
+        "contact": "联系方式", "role": "角色", "brand": "品牌", "model": "型号",
+        "color": "颜色", "finish": "表面处理",
+    }
+    for field, label in field_labels.items():
         if field not in ENTITY_FIELDS[archive_type]:
             continue
         source_value = getattr(source, field)
         target_value = getattr(target, field)
-        if not _archive_text(source_value):
+        source_text, target_text = _archive_text(source_value), _archive_text(target_value)
+        if not source_text or source_text == target_text:
             continue
-        if not _archive_text(target_value):
+        if not target_text and field not in ARCHIVE_IDENTITY_FIELDS[archive_type]:
             setattr(target, field, source_value)
-        elif _archive_text(source_value) != _archive_text(target_value):
-            # 冲突的联系信息或角色追加到备注，保留档案的原字段值。
+        else:
+            # 保持目标的判重字段，来源的不同值追加到备注。
             notes.append(f"合并档案的{label}：{source_value}")
     if notes:
         target.notes = "\n\n".join(notes)
@@ -673,8 +700,10 @@ def merge_archive(
             return _space_json(row) if archive_type == "spaces" else _entity_json(row, archive_type)
 
         source_before, target_before = serialize(source), serialize(target)
-        if _archive_identity(archive_type, source_before) != _archive_identity(
-            archive_type, target_before
+        if (
+            not body.allow_distinct
+            and _archive_identity(archive_type, source_before)
+            != _archive_identity(archive_type, target_before)
         ):
             raise HTTPException(status_code=409, detail={
                 "code": "archive_merge_changed",
@@ -689,7 +718,7 @@ def merge_archive(
         target.updated_at = _now()
         record_ids = _merge_archive_record_refs(db, archive_type, source.id, target.id)
         bundle_ids = _merge_archive_candidate_refs(db, archive_type, source.id, target.id)
-        # 先落地新引用，再移除重复档案，审计和数据修改随同一事务提交。
+        # 先落地新引用，再移除源档案，审计和数据修改随同一事务提交。
         db.flush()
         db.delete(source)
         result = serialize(target)

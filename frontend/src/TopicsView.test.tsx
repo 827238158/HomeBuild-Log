@@ -145,7 +145,9 @@ describe('主题管理', () => {
     expect(screen.getByText('正在确认零线')).toBeTruthy()
     expect(screen.getByRole('button', { name: '活动1' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试读取概览' }))
-    await screen.findByText('暂无未完成待办。')
+    await screen.findByRole('heading', { name: '未完成待办 0' })
+    expect(screen.getByRole('heading', { name: '已关联内容（0）' })).toBeTruthy()
+    expect(screen.getByText('暂无进展。')).toBeTruthy()
   })
   it('隐藏主题页面不保留未保存输入的导航拦截', async () => {
     const callbacks = actions()

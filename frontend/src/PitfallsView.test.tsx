@@ -100,6 +100,25 @@ describe('PitfallsView', () => {
     expect(screen.getByText('墙面返碱').closest('.timeline-motion-item')?.getAttribute('data-motion-index')).toBe('0')
   })
 
+  it('从筛选空态清除状态并将焦点移至全部标签', async () => {
+    vi.mocked(api.listPitfalls).mockImplementation(async (filter) => ({
+      items: filter === 'resolved' ? [] : [pitfall],
+      summary: { total: 1, unresolved: 1, resolved: 0 },
+    }))
+    render(<PitfallsView />)
+    await screen.findByText('墙面返碱')
+    fireEvent.click(screen.getByRole('tab', { name: '已处理' }))
+
+    expect(await screen.findByRole('heading', { name: '当前筛选下没有记录' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+
+    const allTab = screen.getByRole('tab', { name: '全部' })
+    expect(document.activeElement).toBe(allTab)
+    expect(allTab.getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByText('墙面返碱')).toBeTruthy()
+    expect(api.listPitfalls).toHaveBeenLastCalledWith('all')
+  })
+
   it('从同一踩坑内追加处理记录', async () => {
     render(<PitfallsView />)
     await screen.findByText('墙面返碱')

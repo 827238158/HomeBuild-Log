@@ -53,7 +53,7 @@ vi.mock('./EChart', () => ({
     scrollableContentHeight?: number
     scrollableMaxHeight?: number
   }) => {
-    const key = title === '主要商家金额' ? '砖世界'
+    const key = title === '主要支出金额' ? '砖世界'
       : title === '记录类型分布' ? 'issue'
         : title === '记录时间趋势' ? '2026-06' : title === '问题状态分布' ? 'pending' : title === '问题严重程度' ? 'high' : title === '资金构成' ? 'expense' : 'paid'
     return <figure data-chart-kind={kind} data-scroll-content-height={scrollableContentHeight} data-scroll-max-height={scrollableMaxHeight}><h3>{title}</h3>{(hasActiveFilter ?? Boolean(selectedKey)) && <button type="button" aria-label={`清除${title}筛选`} onClick={() => onClear ? onClear() : onDataClick?.('')}>×</button>}{interactionHint && <span>{interactionHint}</span>}<span data-selected-key={selectedKey}>{summary}</span><button type="button" aria-label={`${title}测试数据项`} onMouseEnter={() => onDataHover?.({ key, clientX: 100, clientY: 100, anchorRect: { left: 96, top: 96, right: 104, bottom: 104, width: 8, height: 8 } })} onMouseLeave={onDataLeave} onClick={() => onDataClick?.(selectedKey !== undefined && selectedKey === key ? '' : key)}>数据项</button></figure>
@@ -788,7 +788,7 @@ describe('CoreViews', () => {
     expect(screen.queryByRole('heading', { name: '资金流水' })).toBeNull()
     const ledgerGrid = screen.getByRole('heading', { name: '账目明细' }).closest('.chart-grid')!
     expect(ledgerGrid).toBeTruthy()
-    expect(within(ledgerGrid as HTMLElement).getAllByRole('heading').map(item => item.textContent)).toEqual(['账目明细', '资金构成', '主要商家金额', '每月净支出趋势'])
+    expect(within(ledgerGrid as HTMLElement).getAllByRole('heading').map(item => item.textContent)).toEqual(['账目明细', '资金构成', '主要支出金额', '每月净支出趋势'])
     fireEvent.click(screen.getByRole('button', { name: /可查看的账目明细/ }))
     expect(await screen.findByLabelText('记录详情')).toBeTruthy()
     expect(api.getRecord).toHaveBeenLastCalledWith('ledger-trend')
@@ -806,9 +806,36 @@ describe('CoreViews', () => {
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '账本' }))
 
-    const chart = (await screen.findByRole('heading', { name: '主要商家金额' })).closest('figure')!
+    const chart = (await screen.findByRole('heading', { name: '主要支出金额' })).closest('figure')!
     expect(chart.getAttribute('data-scroll-content-height')).toBe('378')
     expect(chart.getAttribute('data-scroll-max-height')).toBe('360')
+  })
+
+  it('账目明细在标题前标记退款，保留完整标题供悬停及详情查看', async () => {
+    const title = '购买吊灯和灯罩后退回其中一笔需要在账本查看的长标题'
+    const refund: ProjectionRecord = {
+      ...record, id: 'ledger-refund-label', record_type: 'ledger', ledger_kind: 'refund',
+      direction: 'refund', status: 'posted', title: `${title}（退款）`, amount_minor: 28439,
+    }
+    vi.mocked(api.getRecord).mockResolvedValueOnce(refund)
+    vi.mocked(api.getLedgerSummary).mockResolvedValueOnce({
+      totals: { expense_minor: 0, refund_minor: 28439, income_minor: 0, net_expense_minor: -28439 },
+      ledger_entries: [refund], analytics: { money_trend: [], payment_composition: [], vendor_distribution: [] },
+    })
+    render(<CoreViews><p>录入</p></CoreViews>)
+    fireEvent.click(screen.getByRole('button', { name: '账本' }))
+
+    const list = await screen.findByRole('region', { name: '账目明细列表' })
+    const row = within(list).getByRole('button', { name: /^退款.*购买吊灯/ })
+    const fullTitle = within(row).getByText(title)
+    expect(fullTitle.getAttribute('title')).toBe(title)
+    expect(within(row).getAllByText('退款')).toHaveLength(1)
+    expect(within(row).getByText('¥284.39')).toBeTruthy()
+    expect(within(row).queryByText(refund.title)).toBeNull()
+
+    fireEvent.click(row)
+    const detail = await screen.findByRole('dialog', { name: '记录详情' })
+    expect(await within(detail).findByRole('heading', { name: refund.title })).toBeTruthy()
   })
 
   it('账本完整明细栏可渲染并打开长列表中的记录', async () => {
@@ -1110,12 +1137,15 @@ describe('CoreViews', () => {
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '账本' }))
 
-    const vendorBar = await screen.findByRole('button', { name: '主要商家金额测试数据项' })
+    const vendorBar = await screen.findByRole('button', { name: '主要支出金额测试数据项' })
     expect(screen.queryByText('点击图形查看明细记录')).toBeNull()
     fireEvent.mouseEnter(vendorBar)
     const preview = await screen.findByLabelText('砖世界明细预览')
     expect(within(preview).getByText('占比：100.0%')).toBeTruthy()
     expect(within(preview).getByText('商家付款')).toBeTruthy()
+    for (const deltaY of [-120, 120]) {
+      expect(fireEvent.wheel(preview, { deltaY, cancelable: true })).toBe(false)
+    }
     fireEvent.click(vendorBar)
     expect(await screen.findByRole('dialog', { name: '砖世界' })).toBeTruthy()
   })
@@ -1147,7 +1177,7 @@ describe('CoreViews', () => {
     fireEvent.click(screen.getByRole('button', { name: '资金构成测试数据项' }))
     expect(await screen.findByRole('dialog', { name: '付款' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '关闭明细' }))
-    fireEvent.click(screen.getByRole('button', { name: '主要商家金额测试数据项' }))
+    fireEvent.click(screen.getByRole('button', { name: '主要支出金额测试数据项' }))
     expect(await screen.findByRole('dialog', { name: '砖世界' })).toBeTruthy()
   })
 
@@ -1227,6 +1257,23 @@ describe('CoreViews', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(vi.mocked(api.listSpaces).mock.calls.length).toBeGreaterThan(callsBeforeRetry)
+  })
+
+  it('AI 运行记录为空时可直接进入待整理', async () => {
+    vi.mocked(api.getAiAnalyticsOverview).mockResolvedValueOnce({
+      range: '30d',
+      summary: {
+        request_count: 0, success_rate: 0, fallback_rate: 0,
+        average_duration_ms: 0, p95_duration_ms: 0, total_tokens: 0, token_request_count: 0,
+      },
+      trend: [], engine_distribution: [], error_distribution: [],
+    })
+    const openReview = vi.fn()
+    render(<CoreViews onOpenSource={openReview}><p>录入工作台</p></CoreViews>)
+    fireEvent.click(screen.getByRole('button', { name: 'AI 运行记录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '前往智能拆分' }))
+    expect(screen.getByText('录入工作台')).toBeTruthy()
+    expect(openReview).toHaveBeenCalledWith(undefined)
   })
 
   it('记录详情可修改状态、日期、空间和参与者', async () => {
