@@ -737,3 +737,41 @@ def test_openai_adapter_uses_provider_auth_and_parses_json(
         ).extract_from_text("只发送这段来源", 5)
     assert result.draft.suggestions[0].record_type == "issue"
     assert result.total_tokens == 3
+
+
+@pytest.mark.parametrize("suffix", [":", " : ", "{}", "::", "说明"])
+def test_adapter_tolerates_only_one_trailing_colon(suffix: str) -> None:
+    content = '{"warnings":["保留冒号:"]}' + suffix
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    provider = AIProviderConfig("mimo", "https://example.test", "model", "api-key", "secret")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
+        adapter = OpenAICompatibleAdapter(provider, temperature=0.3, client=transport)
+        if suffix.strip() == ":":
+            result = adapter.extract_from_text("来源文字", 5)
+            assert result.draft.warnings == ["保留冒号:"]
+            assert json.loads(result.raw_response)["choices"][0]["message"]["content"] == content
+        else:
+            with pytest.raises(AIAdapterFailure) as failure:
+                adapter.extract_from_text("来源文字", 5)
+            assert failure.value.code == "AI_INVALID_RESPONSE"
+
+
+@pytest.mark.parametrize(
+    ("status", "hint"),
+    [(401, "API Key"), (402, "余额"), (403, "权限"), (429, "请求受限"), (503, "服务")]
+)
+def test_provider_error_is_actionable_and_safe(status, hint) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, text="private-detail")
+
+    provider = AIProviderConfig("mimo", "https://example.test", "model", "api-key", "secret")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
+        adapter = OpenAICompatibleAdapter(provider, temperature=0.3, client=transport)
+        with pytest.raises(AIAdapterFailure) as failure:
+            adapter.extract_from_text("来源文字", 5)
+        assert failure.value.code == f"AI_HTTP_{status}"
+        assert hint in str(failure.value)
+        assert "private-detail" not in str(failure.value)

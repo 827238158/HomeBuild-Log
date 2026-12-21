@@ -1,0 +1,83 @@
+.weekly {
+  min-width: 0;
+  max-width: 880px;
+  font-variant-numeric: tabular-nums;
+}
+.weekly-nav, .weekly-nav > div, .weekly-actions, .weekly-list li, .weekly-list label {
+  display: flex;
+  align-items: center;
+}
+.weekly-nav, .weekly-actions {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.weekly-nav { justify-content: space-between; }
+.weekly-nav h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.weekly-nav button, .weekly-list button, .weekly-days button {
+  color: var(--primary-active);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.weekly :is(button, input):focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.weekly :is(.weekly-nav, .weekly-days, .weekly-list) button:disabled { cursor: default; color: var(--ink-muted); }
+.weekly :is(.weekly-nav, .weekly-days, .weekly-list) button:hover:enabled { background: var(--primary-soft); }
+.weekly-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+  overflow-x: auto;
+  padding-block: 8px;
+  border-block: 1px solid var(--border);
+  margin: 8px 0 18px;
+}
+.weekly-days button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  padding: 6px 0;
+  color: var(--ink-muted);
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+.weekly-days strong { color: var(--ink); font-size: 1.125rem; }
+.weekly-days small { min-height: 1.45em; font-size: .75rem; overflow-wrap: anywhere; }
+.weekly-days [aria-current] strong { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.weekly .weekly-days button[aria-pressed=true],
+.weekly .weekly-days button[aria-pressed=true]:enabled:hover {
+  background: var(--primary);
+  color: white;
+}
+.weekly-days [aria-pressed=true] strong { color: inherit; }
+.weekly-form { display: flex; align-items: flex-start; gap: 12px; }
+.weekly-form--edit { flex-direction: column; }
+.weekly-form .source-input-wrap[data-voice-status=idle] .source-input-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+.weekly-actions label { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.weekly-actions input[type=date] { width: 168px; min-height: 44px; }
+.weekly > p { margin: 16px 0; color: var(--ink-muted); overflow-wrap: anywhere; }
+.weekly > p[role=alert] { color: var(--risk); }
+.weekly-list { padding: 0; margin: 12px 0 0; list-style: none; }
+.weekly-list li { padding-block: 5px; border-bottom: 1px solid var(--border); gap: 8px; }
+.weekly-list label { gap: 12px; flex: 1; min-height: 44px; min-width: 0; font-size: .975rem; cursor: pointer; }
+.weekly-list input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 0 0 0 4px; accent-color: var(--success); cursor: inherit; }
+.weekly-list span { overflow-wrap: anywhere; }
+.weekly-list :checked + span { color: var(--ink-muted); text-decoration: line-through; }
+@media (max-width: 440px) {
+  .weekly-form:has(.source-input-wrap:not([data-voice-status=idle])) { flex-direction: column; }
+  .weekly-nav { gap: 0; }
+  .weekly-actions label { width: 100%; }
+}
+@media (max-width: 340px) {
+  .weekly-days { margin-inline: -6px; }
+}
+@media (forced-colors: active) {
+  .weekly-days [aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

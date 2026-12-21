@@ -569,6 +569,18 @@ describe('DomainWorkspace', () => {
       .toMatchObject({ record_type: 'issue', completed_at: '2026-06-30', actual_result: '已经验收' })
   })
 
+  it('拆分失败就近提示，重试成功后区分备用模型和本地规则', async () => {
+    vi.mocked(api.getLatestCandidateBundle).mockResolvedValue(null)
+    vi.mocked(api.createExtraction).mockRejectedValueOnce(new Error('模型返回格式错误'))
+      .mockResolvedValueOnce({ ...explicitBundle, engine: 'mimo-v2.6-pro', fallback_reason: 'deepseek:AI_TIMEOUT', fallback_message: 'DeepSeek 响应超时。' })
+    render(<TestDomainWorkspace refreshKey={0} />)
+    fireEvent.click(await screen.findByRole('button', { name: '分析' }))
+    await screen.findByText('模型返回格式错误')
+    fireEvent.click(screen.getByRole('button', { name: '分析' }))
+    await screen.findByText('已使用备用模型。DeepSeek 响应超时。')
+    expect(screen.queryByText('模型返回格式错误')).toBeNull()
+  })
+
   it('没有已有候选时等待手动分析，完成后才显示无结果', async () => {
     vi.mocked(api.getLatestCandidateBundle).mockResolvedValue(null)
     vi.mocked(api.createExtraction).mockResolvedValue({ ...explicitBundle, suggestions: [] })

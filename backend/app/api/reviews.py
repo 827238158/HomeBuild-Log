@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.ai_adapter import ai_failure, model_json
 from app.api.pitfalls import User, _db, _pitfall_json
 from app.core.constants import DETAIL_MODELS, effective_record_status
 from app.domain_models import DEFAULT_PROJECT_ID, Pitfall, Record, ResearchEntry
@@ -192,9 +193,11 @@ def recent(request: Request, body: ReviewInput, user: User):
         if name in config.providers and config.providers[name].api_key
     ]
     deadline = time.monotonic() + config.timeout_seconds
+    failures: list[str] = []
     for index, provider in enumerate(providers):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            failures.append("已超过总等待时间，请稍后重试。")
             break
         try:
             headers = {
@@ -224,7 +227,8 @@ def recent(request: Request, body: ReviewInput, user: User):
                 timeout=httpx.Timeout(remaining / (len(providers) - index)),
             )
             response.raise_for_status()
-            draft = Draft.model_validate_json(response.json()["choices"][0]["message"]["content"])
+            content = response.json()["choices"][0]["message"]["content"]
+            draft = Draft.model_validate_json(model_json(content))
             lookup = {row["id"]: row for row in material}
             sections, kinds = [], set()
             for section in draft.sections:
@@ -268,6 +272,6 @@ def recent(request: Request, body: ReviewInput, user: User):
                 "sections": sections,
                 "facts": {},
             }
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-            continue
-    raise HTTPException(503, "回顾生成失败，请稍后重试或检查 AI 配置。")
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            failures.append(f"{provider.name}：{ai_failure(exc)[1]}")
+    raise HTTPException(503, "回顾生成失败：" + " ".join(failures or ["请检查模型配置。"]))

@@ -25,6 +25,7 @@ from app.api.sources import router as sources_router
 from app.api.topics import router as topics_router
 from app.api.transcriptions import router as transcriptions_router
 from app.api.views import router as views_router
+from app.api.weekly_todos import router as weekly_todos_router
 from app.core.config import SecretsConfig
 from app.core.paths import PROJECT_ROOT, StoragePaths, ensure_storage_directories, get_storage_paths
 from app.db import create_database_engine
@@ -140,6 +141,7 @@ def create_app(
     application.include_router(extractions_router, prefix="/api/v1")
     application.include_router(transcriptions_router, prefix="/api/v1")
     application.include_router(views_router, prefix="/api/v1")
+    application.include_router(weekly_todos_router, prefix="/api/v1")
     frontend_directory = static_directory or PROJECT_ROOT / "frontend" / "dist"
     if frontend_directory.is_dir():
         # 所有 API 路由均已注册，根挂载仅接管页面和静态资源。

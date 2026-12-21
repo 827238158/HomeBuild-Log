@@ -453,6 +453,7 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
   const [message, setMessage] = useState('')
   const [referenceError, setReferenceError] = useState('')
   const [bundle, setBundle] = useState<CandidateBundle | null>(null)
+  const [analysisError, setAnalysisError] = useState('')
   const [suggestions, setSuggestions] = useState<CandidateSuggestion[]>([])
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [confirming, setConfirming] = useState(false)
@@ -540,6 +541,7 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
 
   const loadSuggestions = async (selectedSource: string, force = false) => {
     const request = ++suggestionLoadRequest.current
+    setAnalysisError('')
     if (!selectedSource) {
       applyBundle(null)
       setAnalyzing(false)
@@ -553,6 +555,11 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
       if (request !== suggestionLoadRequest.current || currentSourceId.current !== selectedSource) return
       applyBundle(nextBundle)
       setHasUnsavedCandidateEdits(false)
+    } catch (error) {
+      if (!force) throw error
+      if (request === suggestionLoadRequest.current && currentSourceId.current === selectedSource) {
+        setAnalysisError(error instanceof Error ? error.message : '分析失败，请重试。')
+      }
     } finally {
       if (request === suggestionLoadRequest.current) setAnalyzing(false)
     }
@@ -990,14 +997,18 @@ export function DomainWorkspace({ sources, refreshSources, refreshKey, preferred
               disabled={!sourceId}
               onClick={() => {
                 if (hasUnsavedCandidateEdits && !window.confirm('重新分析会覆盖当前未保存的候选编辑，确定继续吗？')) return
-                void loadSuggestions(sourceId, true).catch((error: unknown) => setMessage(error instanceof Error ? error.message : '分析失败'))
+                void loadSuggestions(sourceId, true)
               }}
             >
               {bundle ? '重新分析' : '分析'}
             </button>}
           </div>
         </div>
-        {bundle?.fallback_reason && <p className="fallback-notice">AI 暂不可用，本地规则已提供建议。原因：{bundle.fallback_reason}</p>}
+        {analysisError && <p className="fallback-notice" role="alert">{analysisError}</p>}
+        {!analysisError && !analyzing && bundle?.fallback_reason && <p className="fallback-notice" role="status">
+          {bundle.engine === 'local-rule-v1' ? '已使用本地规则。' : '已使用备用模型。'}
+          {bundle.fallback_message || bundle.fallback_reason}
+        </p>}
         {bundle && !analyzing && <p className="candidate-summary" role="status">{bundle.suggestions.length === 0 ? '未识别到候选记录。' : `待处理 ${bundleCounts.pending} 条 · 已生成 ${bundleCounts.confirmed} 条 · 已忽略 ${bundleCounts.ignored} 条`}</p>}
         {suggestions.length > 0 && <div className={`candidate-review-layout${mobileDetailOpen ? ' is-detail-open' : ''}`}>
           <div className="candidate-review-list" aria-label="候选记录列表">

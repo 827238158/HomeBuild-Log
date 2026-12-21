@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -20,6 +21,17 @@ def _utcnow() -> datetime:
 
 def _new_id() -> str:
     return uuid.uuid4().hex
+
+
+class WeeklyTodo(Base):
+    __tablename__ = "weekly_todos"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_new_id)
+    date: Mapped[dt.date] = mapped_column(index=True)
+    text: Mapped[str] = mapped_column(String(500))
+    done: Mapped[bool] = mapped_column(default=False)
+    version: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_utcnow)
 
 
 class SourceEntry(Base):

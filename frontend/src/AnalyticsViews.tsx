@@ -24,7 +24,7 @@ import { preserveFilterViewport } from './filterViewport'
 
 const types = Object.entries(recordTypeLabels)
 
-function useSlidingTabIndicator(activeValue: string) {
+export function useSlidingTabIndicator(activeValue: string) {
   const ref = useRef<HTMLDivElement>(null)
   const [style, setStyle] = useState<CSSProperties>({})
   const [ready, setReady] = useState(false)
@@ -54,7 +54,7 @@ function useSlidingTabIndicator(activeValue: string) {
   return { ref, style, ready }
 }
 
-function handleTablistKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+export function handleTablistKeyDown(event: KeyboardEvent<HTMLDivElement>) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
   const currentIndex = tabs.indexOf(event.target as HTMLButtonElement)

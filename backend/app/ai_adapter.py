@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from app.core.config import AIProviderConfig
 
@@ -16,6 +16,42 @@ PROMPT_VERSION = "text-extraction-v3"
 
 _PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "extraction.txt"
 SYSTEM_PROMPT = _PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def model_json(content: str) -> str:
+    if not isinstance(content, str):
+        raise ValueError("缺少文本响应")
+    cleaned = content.strip()
+    if cleaned.startswith("```") and cleaned.endswith("```"):
+        cleaned = cleaned[3:-3].strip()
+        if cleaned[:4].lower() == "json":
+            cleaned = cleaned[4:].lstrip()
+    # MiMo 偶尔在完整对象后多写一个冒号。只移除这一处，仍由模型严格校验全文。
+    if cleaned.endswith(":") and cleaned[:-1].rstrip().endswith("}"):
+        return cleaned[:-1].rstrip()
+    return cleaned
+
+
+def ai_failure(exc: Exception) -> tuple[str, str]:
+    # 不透传供应商正文、请求地址及异常字符串，避免泄露凭据或原始记录。
+    if isinstance(exc, httpx.TimeoutException):
+        return "AI_TIMEOUT", "模型响应超时，请稍后重试或缩短输入。"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        message = {
+            400: "请求参数被拒绝，请检查模型配置和输入长度。",
+            401: "身份验证失败，请检查 API Key 是否有效。",
+            402: "计费请求被拒绝，请检查账户余额和可用额度。",
+            403: "访问被拒绝，请检查账户和模型调用权限。",
+            404: "接口或模型不存在，请检查服务地址和模型名称。",
+            413: "输入过长，请缩短内容后重试。",
+            422: "输入或模型参数不符合要求，请检查后重试。",
+            429: "请求受限，请稍后重试并检查调用额度。",
+        }.get(status, "服务暂时异常，请稍后重试。" if status >= 500 else "请求被拒绝，请检查配置。")
+        return f"AI_HTTP_{status}", f"{message}（HTTP {status}）"
+    if isinstance(exc, httpx.RequestError):
+        return "AI_NETWORK_ERROR", "无法连接模型服务或连接中断，请检查服务器网络。"
+    return "AI_INVALID_RESPONSE", "模型返回内容不完整或格式不符合要求，请重试或切换模型。"
 
 
 class AICandidate(BaseModel):
@@ -162,14 +198,10 @@ class OpenAICompatibleAdapter(AIAdapter):
             response.raise_for_status()
             response_json = response.json()
             content = response_json["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise ValueError("供应商响应缺少文本 content。")
-            cleaned = content.strip()
-            if cleaned.startswith("```"):
-                cleaned = cleaned.removeprefix("```json").removeprefix("```")
-                cleaned = cleaned.removesuffix("```").strip()
-            draft = AIExtractionDraft.model_validate_json(cleaned)
+            draft = AIExtractionDraft.model_validate_json(model_json(content))
             usage = response_json.get("usage") or {}
+            if not isinstance(usage, dict):
+                raise ValueError("用量格式无效")
             duration_ms = round((time.monotonic() - started) * 1000)
             return AIAdapterResult(
                 draft=draft,
@@ -180,42 +212,11 @@ class OpenAICompatibleAdapter(AIAdapter):
                 completion_tokens=usage.get("completion_tokens"),
                 total_tokens=usage.get("total_tokens"),
             )
-        except httpx.TimeoutException as exc:
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            code, message = ai_failure(exc)
             raise AIAdapterFailure(
-                "AI_TIMEOUT",
-                "供应商响应超时。",
-                prompt_text=prompt_text,
-                raw_response=raw_response,
-                duration_ms=round((time.monotonic() - started) * 1000),
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise AIAdapterFailure(
-                f"AI_HTTP_{exc.response.status_code}",
-                f"供应商返回 HTTP {exc.response.status_code}。",
-                prompt_text=prompt_text,
-                raw_response=raw_response,
-                duration_ms=round((time.monotonic() - started) * 1000),
-            ) from exc
-        except httpx.RequestError as exc:
-            # 连接失败和断连也进入统一失败链，继续备用供应商或本地规则。
-            raise AIAdapterFailure(
-                "AI_NETWORK_ERROR",
-                "供应商连接失败或连接中断。",
-                prompt_text=prompt_text,
-                raw_response=raw_response,
-                duration_ms=round((time.monotonic() - started) * 1000),
-            ) from exc
-        except (
-            json.JSONDecodeError,
-            KeyError,
-            IndexError,
-            TypeError,
-            ValueError,
-            ValidationError,
-        ) as exc:
-            raise AIAdapterFailure(
-                "AI_INVALID_RESPONSE",
-                "供应商返回内容无法解析为候选结构。",
+                code,
+                message,
                 prompt_text=prompt_text,
                 raw_response=raw_response,
                 duration_ms=round((time.monotonic() - started) * 1000),

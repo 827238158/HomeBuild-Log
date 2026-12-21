@@ -31,7 +31,7 @@ def test_migrations_upgrade_temporary_database_to_head(
     finally:
         engine.dispose()
 
-    assert revision == "0023_add_ledger_refund_links"
+    assert revision == "0024_add_weekly_todos"
 
     engine = create_engine(url)
     try:
@@ -59,6 +59,7 @@ def test_migrations_upgrade_temporary_database_to_head(
         engine.dispose()
     assert {"pitfalls", "pitfall_resolutions"} <= tables
     assert {"research_entries", "research_conclusions"} <= tables
+    assert "weekly_todos" in tables
 
 
 def test_refund_link_migration_preserves_legacy_ledger_and_round_trips(

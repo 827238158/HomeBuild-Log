@@ -302,6 +302,7 @@ export interface CandidateBundle {
   requested_engine: 'auto' | 'ai' | 'mimo' | 'deepseek' | 'local'
   engine: string
   fallback_reason: string | null
+  fallback_message?: string | null
   status: 'pending' | 'partially_confirmed' | 'confirmed' | 'reviewed' | 'superseded'
   version: number
   created_at: string

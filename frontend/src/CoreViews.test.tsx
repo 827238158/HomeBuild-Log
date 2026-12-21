@@ -5,6 +5,8 @@ import * as api from './domainApi'
 import { CoreViews } from './CoreViews'
 import type { ProjectionRecord } from './domainApi'
 
+vi.mock('./WeeklyTodos', () => ({ default: () => <p>本周清单</p> }))
+
 vi.mock('./domainApi', () => ({
   createDirectRecord: vi.fn(),
   createEntity: vi.fn(),
@@ -305,6 +307,8 @@ describe('CoreViews', () => {
   it('主导航保护未保存处理结果，取消导航保持草稿，确认后切换', async () => {
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '待办与问题' }))
+    expect(screen.getByText('本周清单')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '正式待办与问题' }))
     fireEvent.change(await screen.findByLabelText('处理状态'), { target: { value: 'done' } })
     fireEvent.change(screen.getByLabelText('实际处理结果'), { target: { value: '未提交的处理经过' } })
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
@@ -452,6 +456,7 @@ describe('CoreViews', () => {
     vi.mocked(api.updateRecord).mockRejectedValueOnce(new Error('完成保存失败'))
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '待办与问题' }))
+    fireEvent.click(screen.getByRole('tab', { name: '正式待办与问题' }))
     fireEvent.change(await screen.findByLabelText('处理状态'), { target: { value: 'done' } })
     const result = screen.getByLabelText('实际处理结果')
     expect(result.tagName).toBe('TEXTAREA')
@@ -561,6 +566,7 @@ describe('CoreViews', () => {
     vi.mocked(api.listSpaces).mockResolvedValue([{ id: 'room-1', name: '主卧', kind: 'room', parent_id: null }])
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '待办与问题' }))
+    fireEvent.click(screen.getByRole('tab', { name: '正式待办与问题' }))
     await screen.findByText('地砖破裂')
     expect(screen.queryByLabelText('空间')).toBeNull()
     expect(within(document.querySelector('.workspace-content') as HTMLElement).queryByRole('button', { name: '搜索' })).toBeNull()
@@ -586,6 +592,7 @@ describe('CoreViews', () => {
   it('问题筛选空结果仍可清除，迟到的旧响应不能覆盖最新结果', async () => {
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '待办与问题' }))
+    fireEvent.click(screen.getByRole('tab', { name: '正式待办与问题' }))
     await screen.findByText('地砖破裂')
     const initial = await vi.mocked(api.getIssueBoard).mock.results.at(-1)!.value
     let resolveOld!: (value: api.IssueBoardResponse) => void
@@ -1184,6 +1191,7 @@ describe('CoreViews', () => {
   it('问题状态更新只提交问题记录类型和新状态', async () => {
     render(<CoreViews><p>录入</p></CoreViews>)
     fireEvent.click(screen.getByRole('button', { name: '待办与问题' }))
+    fireEvent.click(screen.getByRole('tab', { name: '正式待办与问题' }))
     const statusSelect = await screen.findByLabelText('处理状态')
     expect(document.querySelector('.issue-filter-bar')).toBeNull()
     expect(document.querySelector('.business-page-header h2')?.textContent).toBe('待办与问题')

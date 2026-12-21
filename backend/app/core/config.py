@@ -37,7 +37,7 @@ class AIConfig:
 
 DEFAULT_AI_CONFIG: dict[str, Any] = {
     "enabled": False,
-    "provider_order": ["mimo", "deepseek"],
+    "provider_order": ["deepseek", "mimo"],
     "timeout_seconds": 30,
     "temperature": 0.3,
     "providers": {

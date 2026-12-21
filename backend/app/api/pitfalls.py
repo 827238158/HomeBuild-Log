@@ -9,10 +9,11 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.ai_adapter import ai_failure, model_json
 from app.audit import log_audit
 from app.auth import CurrentUser, require_user
 from app.db import create_session_factory
@@ -241,23 +242,17 @@ def analyze_pitfalls(request: Request, user: User) -> dict[str, Any]:
             )
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise ValueError("响应缺少文本内容")
-            cleaned = content.strip()
-            if cleaned.startswith("```"):
-                cleaned = cleaned.removeprefix("```json").removeprefix("```")
-                cleaned = cleaned.removesuffix("```").strip()
-            draft = AIAnalysisDraft.model_validate_json(cleaned)
+            draft = AIAnalysisDraft.model_validate_json(model_json(content))
             return {
                 **draft.model_dump(),
                 "provider": provider.name,
                 "model": provider.model,
                 "generated_at": _now(),
             }
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, ValidationError):
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             # 不向前端泄露供应商原始响应，只提供可行动的汇总错误。
-            failures.append(f"{provider.name} 分析失败")
-    raise HTTPException(status_code=503, detail="AI 分析失败：" + "；".join(failures))
+            failures.append(f"{provider.name}：{ai_failure(exc)[1]}")
+    raise HTTPException(503, "AI 分析失败：" + " ".join(failures or ["请检查模型配置。"]))
 
 
 @router.patch("/{pitfall_id}")

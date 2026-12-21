@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-vi.mock('./AnalyticsViews', () => ({ OverviewView: () => <p>首页概览</p>, AiAnalyticsView: () => null, RecordsAnalyticsView: () => null }))
+vi.mock('./AnalyticsViews', async (original) => ({ ...await original<typeof import('./AnalyticsViews')>(), OverviewView: () => <p>首页概览</p>, AiAnalyticsView: () => null, RecordsAnalyticsView: () => null }))
 vi.mock('./WorkspaceAtmosphere', () => ({ WorkspaceAtmosphere: () => null }))
 vi.mock('./TopicsView', () => ({ TopicsView: ({ onOpenRecord, onOpenResearch, onOpenPitfall, onCreate }: {
   onOpenRecord: (id: string) => void; onOpenResearch: (id: string) => void

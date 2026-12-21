@@ -191,6 +191,11 @@
 
 ## AI 与语音
 
+- 触发：智能拆分报 `AI_INVALID_RESPONSE`，手选 MiMo 时不会切换到备用模型。
+  原因：2026-12-13 的响应在完整 JSON 对象后多出一个冒号，解析报 `Extra data`。仅在内存中去掉末尾冒号后，4 条候选均通过 `AIExtractionDraft` 校验。
+  修正：`ai_adapter.py::model_json` 可剥离 Markdown 代码围栏及对象末尾单个多余冒号，仍需通过完整结构校验。若再次出现同类报错，先核对部署版本，再检查是否存在截断、多对象或其他额外文本。
+  处理：先核对 `extraction_runs.error_code`，在服务器本地检查响应结构和解析错误位置，不输出原文。可选「自动主备」或 DeepSeek 重试，重新分析前注意未保存的候选编辑会被覆盖。
+
 - 触发：`mimo-v2.6-pro` 音频请求返回 HTTP 200，但 `message.content` 为空，转写接口报无有效文字。
   原因：该模型默认开启深度思考；本次真实合成录音调用在 `max_completion_tokens=2048` 下出现空正文，关闭思考后同一内容得到正确转写。是否所有空正文都由此造成需要逐次核实。
   处理：纯语音转写请求显式传入 `"thinking": {"type": "disabled"}`，仍对空正文报错，不能把 `reasoning_content` 当作转写结果。

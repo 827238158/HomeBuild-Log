@@ -408,6 +408,7 @@ def create_extraction(
         config = request.app.state.secrets.get_ai_config()
         deadline = time.monotonic() + config.timeout_seconds
         failures: list[str] = []
+        messages: list[str] = []
         attempt_no = 0
         successful_run: ExtractionRun | None = None
         content: dict[str, Any] | None = None
@@ -427,6 +428,7 @@ def create_extraction(
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     failures.append("AI_TOTAL_TIMEOUT")
+                    messages.append("已超过总等待时间，请稍后重试。")
                     break
                 # 把剩余预算分给尚未尝试的供应商，确保主引擎超时后备引擎仍有机会。
                 attempt_timeout = remaining / (len(available_providers) - index)
@@ -470,6 +472,7 @@ def create_extraction(
                     break
                 except AIAdapterFailure as exc:
                     failures.append(f"{provider.name}:{exc.code}")
+                    messages.append(f"{provider.name}：{exc}")
                     db.add(
                         _new_run(
                             request_id=request_id,
@@ -492,12 +495,14 @@ def create_extraction(
         elif engine != "local":
             failures.append("AI_NOT_CONFIGURED")
 
+        if failures == ["AI_NOT_CONFIGURED"]:
+            messages.append("AI 未启用或所选模型未配置 API Key，请检查配置。")
         if successful_run is None:
             if engine in {"ai", "mimo", "deepseek"}:
                 db.commit()
                 raise HTTPException(
                     status_code=503,
-                    detail="AI 提取失败：" + "；".join(failures or ["没有可用供应商"]),
+                    detail="AI 提取失败：" + " ".join(messages) + " (" + "；".join(failures) + ")",
                 )
             attempt_no += 1
             started_at = _now()
@@ -517,6 +522,8 @@ def create_extraction(
             db.add(successful_run)
             db.flush()
 
+        if messages:
+            content["fallback_message"] = " ".join(messages)
         bundle = _persist_bundle(
             db,
             source=source,

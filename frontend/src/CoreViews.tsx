@@ -13,7 +13,8 @@ import { confirmNavigation, useNavigationGuard } from './navigationGuard'
 import './ui-hardening.css'
 import { monthDateRange } from './time'
 
-import { AiAnalyticsView, OverviewView, RecordsAnalyticsView } from './AnalyticsViews'
+import { AiAnalyticsView, OverviewView, RecordsAnalyticsView, handleTablistKeyDown, useSlidingTabIndicator } from './AnalyticsViews'
+import WeeklyTodos from './WeeklyTodos'
 import { LazyEChart as EChart } from './LazyEChart'
 import { PitfallsView } from './PitfallsView'
 import { ResearchView } from './ResearchView'
@@ -529,7 +530,28 @@ function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { o
   </section>
 }
 
-function IssuesView({ onOpen, refreshRevision, initialTopicId }: { onOpen: (id: string) => void; refreshRevision: number; initialTopicId?: string }) {
+type IssueViewProps = { onOpen: (id: string) => void; refreshRevision: number; initialTopicId?: string }
+
+function IssuesView(props: IssueViewProps) {
+  const [mode, setMode] = useState(props.initialTopicId ? 'formal' : 'weekly')
+  const tabs = useSlidingTabIndicator(mode)
+  return <>
+    <div ref={tabs.ref} className="type-tabs" role="tablist" aria-label="待办视图"
+      data-indicator-ready={tabs.ready} style={tabs.style} onKeyDown={handleTablistKeyDown}>
+      {([['weekly', '周待办'], ['formal', '正式待办与问题']] as const).map(([key, label]) =>
+        <button key={key} type="button" role="tab" aria-selected={mode === key}
+          className={mode === key ? 'is-active' : ''} tabIndex={mode === key ? 0 : -1}
+          onClick={() => {
+            if (mode === key) return
+            if (confirmNavigation()) setMode(key)
+            else tabs.ref.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+          }}>{label}</button>)}
+    </div>
+    {mode === 'weekly' ? <section className="view-panel" aria-label="周待办"><WeeklyTodos /></section> : <FormalIssues {...props} />}
+  </>
+}
+
+function FormalIssues({ onOpen, refreshRevision, initialTopicId }: IssueViewProps) {
   const [data, setData] = useState<IssueBoardResponse | null>(null)
   const [reload, setReload] = useState(0)
   const [loading, setLoading] = useState(true)

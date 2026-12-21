@@ -11,6 +11,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 
+from app.ai_adapter import ai_failure
 from app.auth import CurrentUser, require_user
 
 router = APIRouter(tags=["transcriptions"])
@@ -137,8 +138,10 @@ def transcribe_audio(request: Request, file: UploadFile, user: User) -> dict[str
         raise HTTPException(status_code=504, detail="语音转写超时，请重试。") from exc
     except httpx.HTTPStatusError as exc:
         code = status.HTTP_503_SERVICE_UNAVAILABLE if exc.response.status_code == 429 else 502
-        raise HTTPException(status_code=code, detail="小米语音转写暂不可用，请稍后重试。") from exc
-    except (httpx.RequestError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(code, "小米语音转写失败：" + ai_failure(exc)[1]) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail=ai_failure(exc)[1]) from exc
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="语音转写没有返回有效文字，请重试。") from exc
 
     if not text.strip():

@@ -55,3 +55,9 @@ def test_environment_key_overrides_file(monkeypatch) -> None:
 
     assert config.enabled is True
     assert config.providers["deepseek"].api_key == "environment-key"
+
+
+def test_default_order_and_explicit_override() -> None:
+    assert SecretsConfig(_config_dir({})).get_ai_config().provider_order == ("deepseek", "mimo")
+    config = SecretsConfig(_config_dir({"provider_order": ["mimo", "deepseek"]}))
+    assert config.get_ai_config().provider_order == ("mimo", "deepseek")

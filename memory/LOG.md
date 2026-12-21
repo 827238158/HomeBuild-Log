@@ -4,6 +4,7 @@
 
 | 日期 | 事项 | 摘要 |
 | --- | --- | --- |
+| 2026-12-21 | 文本 AI 主备切换 | 本机与 Ubuntu 运行配置调整为 DeepSeek 主用、MiMo 备用，已复核顺序。语音仍用 MiMo。 |
 | 2026-11-09 | Ubuntu 正式库批量建立主题 | 按正式记录超过 15 条建立 4 个进行中主题，增加 100 条正式记录关联和 3 条踩坑关联，覆盖 99 条正式记录与 3 条踩坑。复用服务端主题关联、版本和审计逻辑在单一事务提交，提交后详情及 SQLite 完整性校验通过。写入前在线备份位于应用容器持久化路径 `/app/.local-data/backups/pre-topic-batch-5p279ymw.sqlite3`，SHA-256 为 `1bbe6ba8ee4acb4cc9b3d0568d00257b3cca791dc489e62a9c251bd4fe6e5c63`。 |
 | 2026-10-30 | 退款未知结果处理与UI交互修复 | 修复响应已保存但丢失后改备注可重复退款的链路：未确认前锁原UUID／内容，版本冲突仍重试同一笔；仅同请求的服务端明确回执解除未知状态。补一次导航确认、真实菜单优先Escape及全退焦点回退，无新迁移，未部署或修改真实账目；运行验证快照与实机边界见CURRENT。 |
 | 2026-10-26 | 原付款登记退款的业务模型 | 按用户确认，采用保留原付款、自动关联普通退款流水的方案，支持部分／多次退款，专用外键与可编辑通用关系分离；净支出与实际日期口径保持。迁移0023接0022，历史关联留空；父版本CAS和请求幂等覆盖退款写入，通用编辑／删除／隐藏及来源删除均不可绕过。仅临时库验证，未升级真实库或部署，运行验证快照见CURRENT。 |
@@ -93,3 +94,5 @@
 
 - 2026-11-09：Ubuntu Docker 服务更新至 `c58a042cc7f1`（装修档案管理与表单就地新增）。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:c58a042cc7f1`。本次无 Alembic 迁移，按小主既有决定未创建恢复点；仅重建 app，Caddy 与 HTTPS 证书卷保留。新容器 healthy，SQLite 完整性 `ok`、revision `0023_add_ledger_refund_links`，`192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200；Mihomo 未启动且最终 inactive，临时 bundle 和构建日志已清理。
 - 2026-11-30：Ubuntu 更新至 `ad602d4a2a30`，完整 Git bundle 经两端验证并快进；以 DaoCloud、npmmirror、阿里云 PyPI 构建并切换应用，无迁移、未创建恢复点。容器 healthy，SQLite 完整性 ok、revision 0023，Ubuntu 局域网地址 HTTP/HTTPS 健康接口均为 200；Caddy 保留运行，Mihomo 未开启。真实设备及新功能仍待验收。
+
+- 2026-12-17：Ubuntu 经校验的 Git bundle 快进至 GitHub `ae163ecc9d71`，用 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用。无数据库迁移、未创建恢复点，未操作真实档案合并。新容器 healthy，SQLite 完整性 ok、revision 0023；内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验。Caddy 保持运行，Mihomo 未启用。
