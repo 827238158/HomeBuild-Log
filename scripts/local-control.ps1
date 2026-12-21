@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [ValidateSet("Menu", "Start", "Stop", "Status", "Open")]
-    [string]$Action = "Menu"
+    [string]$Action = "Start",
+    [string]$PythonPath = $env:HOMEBUILD_PYTHON
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +13,7 @@ $script:BackendDirectory = Join-Path $script:ProjectRoot "backend"
 $script:FrontendDirectory = Join-Path $script:ProjectRoot "frontend"
 $script:RuntimeDirectory = Join-Path $script:ProjectRoot ".local-data\runtime"
 $script:StateFile = Join-Path $script:RuntimeDirectory "local-control.json"
-$script:PythonPath = "D:\Anaconda\envs\homebuild-log\python.exe"
+$script:LocalPython = Join-Path $script:ProjectRoot ".venv\Scripts\python.exe"
 $script:BackendUrl = "http://127.0.0.1:8000"
 $script:FrontendUrl = "http://127.0.0.1:5173"
 
@@ -107,25 +108,91 @@ function Show-ServiceStatus {
     return [pscustomobject]@{ Backend = $backend; Frontend = $frontend; Raw = $state }
 }
 
-function Assert-StartPrerequisites {
-    if (-not (Test-Path -LiteralPath $script:PythonPath -PathType Leaf)) {
-        throw "未找到项目 Python 环境：$script:PythonPath"
+function Get-LockHash {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha256.ComputeHash([IO.File]::ReadAllBytes($Path)))
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $script:BackendDirectory "app\main.py") -PathType Leaf)) {
-        throw "未找到后端入口 backend\app\main.py。"
+    finally {
+        $sha256.Dispose()
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $script:FrontendDirectory "package.json") -PathType Leaf)) {
-        throw "未找到前端 package.json。"
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $script:FrontendDirectory "node_modules") -PathType Container)) {
-        throw "前端依赖尚未安装，请先在 frontend 目录执行 npm ci。"
+}
+
+function Initialize-Dependencies {
+    $npm = Get-Command "npm.cmd" -ErrorAction SilentlyContinue
+    $node = Get-Command "node.exe" -ErrorAction SilentlyContinue
+    if ($null -eq $npm -or $null -eq $node -or (& $node.Source --version) -notmatch '^v24\.') {
+        throw "请先安装 Node.js 24（含 npm），并将其加入 PATH。"
     }
 
-    $npm = Get-Command "npm.cmd" -ErrorAction SilentlyContinue
-    if ($null -eq $npm) {
-        throw "未找到 npm.cmd，请确认 Node.js 已安装并加入 PATH。"
+    $python = $script:LocalPython
+    $pythonArguments = @()
+    $createVenv = $false
+    if ($PythonPath) {
+        $python = (Resolve-Path -LiteralPath $PythonPath).Path
     }
-    return $npm.Source
+    elseif (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        $createVenv = $true
+        $launcher = Get-Command "py.exe" -ErrorAction SilentlyContinue
+        if ($launcher) {
+            $python = $launcher.Source
+            $pythonArguments = @("-3.13")
+        }
+        else {
+            $launcher = Get-Command "python.exe" -ErrorAction SilentlyContinue
+            if (-not $launcher) { throw "请先安装 Python 3.13 并将其加入 PATH。" }
+            $python = $launcher.Source
+        }
+    }
+
+    & $python @pythonArguments -c "import sys; sys.exit(sys.version_info[:2] != (3, 13))"
+    if ($LASTEXITCODE -ne 0) { throw "启动需要 Python 3.13。请检查安装或指定 -PythonPath。" }
+
+    $backendLock = Join-Path $script:BackendDirectory "requirements.lock"
+    $backendHash = Get-LockHash $backendLock
+    $backendStamp = Join-Path $script:ProjectRoot ".venv\homebuild-requirements.sha256"
+    $frontendLock = Join-Path $script:FrontendDirectory "package-lock.json"
+    $frontendHash = Get-LockHash $frontendLock
+    $frontendStamp = Join-Path $script:FrontendDirectory "node_modules\.homebuild-lock.sha256"
+    $installPython = -not $PythonPath -and ($createVenv -or
+        -not (Test-Path -LiteralPath $backendStamp) -or
+        (Get-Content -LiteralPath $backendStamp -Raw).Trim() -ne $backendHash)
+    $installFrontend = -not (Test-Path -LiteralPath $frontendStamp) -or
+        (Get-Content -LiteralPath $frontendStamp -Raw).Trim() -ne $frontendHash -or
+        -not (Test-Path -LiteralPath (Join-Path $script:FrontendDirectory "node_modules\.bin\vite.cmd"))
+
+    if ($PythonPath) {
+        & $python -c "import alembic, fastapi, fastapi_cli, httpx, jwt, sqlalchemy, uvicorn; from zoneinfo import ZoneInfo; ZoneInfo('Asia/Shanghai')"
+        if ($LASTEXITCODE -ne 0) {
+            throw "指定的 Python 环境缺少依赖。请用该解释器执行 python -m pip install -r backend/requirements.lock。"
+        }
+    }
+
+    if ($installPython -or $installFrontend) {
+        $answer = Read-Host "需要从镜像站安装或更新项目依赖（.venv 和 frontend/node_modules）。继续？[y/N]"
+        if ($answer -notmatch '^(y|yes)$') { throw "已取消依赖安装，服务未启动。" }
+    }
+    if ($installPython) {
+        if ($createVenv) {
+            & $python @pythonArguments -m venv (Join-Path $script:ProjectRoot ".venv")
+            if ($LASTEXITCODE -ne 0) { throw "创建项目 .venv 失败。" }
+        }
+        $python = $script:LocalPython
+        $pipIndex = if ($env:HOMEBUILD_PIP_INDEX_URL) { $env:HOMEBUILD_PIP_INDEX_URL } else { "https://mirrors.aliyun.com/pypi/simple/" }
+        & $python -m pip install --index-url $pipIndex -r $backendLock
+        if ($LASTEXITCODE -ne 0) { throw "后端依赖安装失败。可设置 HOMEBUILD_PIP_INDEX_URL 后重试。" }
+        Set-Content -LiteralPath $backendStamp -Value $backendHash -Encoding ASCII
+    }
+    if ($installFrontend) {
+        $npmRegistry = if ($env:HOMEBUILD_NPM_REGISTRY) { $env:HOMEBUILD_NPM_REGISTRY } else { "https://registry.npmmirror.com" }
+        & $npm.Source --prefix $script:FrontendDirectory ci --registry $npmRegistry --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "前端依赖安装失败。可设置 HOMEBUILD_NPM_REGISTRY 后重试。" }
+        Set-Content -LiteralPath $frontendStamp -Value $frontendHash -Encoding ASCII
+    }
+    $script:PythonExecutable = $python
+    $script:NpmExecutable = $npm.Source
 }
 
 function Start-LogWindow {
@@ -192,20 +259,27 @@ function Start-HomeBuildLog {
     if ($status.Backend.Kind -eq "occupied" -or $status.Frontend.Kind -eq "occupied") {
         throw "启动已取消：所需端口被非本菜单管理的程序占用。"
     }
-    if ($status.Backend.Kind -in @("running", "starting") -or $status.Frontend.Kind -in @("running", "starting")) {
-        Write-Host "服务已由控制菜单启动，不会重复创建进程。" -ForegroundColor Yellow
-        return
+    if ($status.Backend.Kind -in @("running", "starting") -and $status.Frontend.Kind -in @("running", "starting")) {
+        if ((Wait-ServiceReady "$script:BackendUrl/api/v1/health" "后端") -and
+            (Wait-ServiceReady $script:FrontendUrl "前端")) {
+            Start-Process $script:FrontendUrl
+            return
+        }
+        throw "服务未完全就绪。请查看日志，或执行 HomeBuild-Log.cmd Stop 后重试。"
+    }
+    if ($status.Backend.Kind -ne "stopped" -or $status.Frontend.Kind -ne "stopped") {
+        throw "检测到上次只启动了部分服务。请执行 HomeBuild-Log.cmd Stop 后重试。"
     }
 
-    $npmPath = Assert-StartPrerequisites
-    $escapedPython = $script:PythonPath.Replace("'", "''")
-    $escapedNpm = $npmPath.Replace("'", "''")
+    Initialize-Dependencies
+    $escapedPython = $script:PythonExecutable.Replace("'", "''")
+    $escapedNpm = $script:NpmExecutable.Replace("'", "''")
 
     Write-Host "正在检查并升级数据库结构……" -ForegroundColor Cyan
     Push-Location $script:BackendDirectory
     try {
         # 数据库必须先到达当前 head；迁移失败时不允许启动任何应用进程。
-        & $script:PythonPath -m alembic -c alembic.ini upgrade head
+        & $script:PythonExecutable -m alembic -c alembic.ini upgrade head
         if ($LASTEXITCODE -ne 0) {
             throw "数据库迁移失败（退出码 $LASTEXITCODE），后端和前端均未启动。"
         }
@@ -240,7 +314,7 @@ function Start-HomeBuildLog {
         Start-Process $script:FrontendUrl
     }
     else {
-        Write-Warning "服务未完全就绪，日志窗口已保留供排查。"
+        throw "服务未完全就绪，日志窗口已保留供排查。"
     }
 }
 
@@ -251,17 +325,17 @@ function Stop-OwnedProcessTree {
     )
 
     if (-not (Test-OwnedProcess $ProcessState)) {
-        Write-Host "$Label：没有可停止的受管进程。"
+        Write-Host "${Label}：没有可停止的受管进程。"
         return $true
     }
 
     # taskkill /T 只处理已核对 PID 与启动时间的进程树。
     & taskkill.exe /PID ([int]$ProcessState.pid) /T /F | Out-Null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "$Label：已停止。" -ForegroundColor Green
+        Write-Host "${Label}：已停止。" -ForegroundColor Green
         return $true
     }
-    Write-Warning "$Label：停止命令返回错误，请检查日志窗口。"
+    Write-Warning "${Label}：停止命令返回错误，请检查日志窗口。"
     return $false
 }
 

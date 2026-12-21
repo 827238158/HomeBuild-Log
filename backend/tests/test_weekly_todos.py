@@ -1,3 +1,8 @@
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session
+
+from app.models import WeeklyTodo
 from tests.test_pitfalls import _client
 
 URL = "/api/v1/weekly-todos"
@@ -39,3 +44,38 @@ def test_weekly_todos_validation_and_auth():
     client.headers.clear()
     assert client.get(f"{URL}?start=2026-12-21").status_code == 401
     assert client.post(URL, json=body).status_code == 401
+
+
+def test_weekly_todo_completion_timestamp_changes_only_on_state_transition():
+    client = _client()
+    row = client.post(URL, json={"date": "2026-12-21", "text": "确认送货"}).json()
+    route = f"{URL}/{row['id']}"
+
+    def completed_at():
+        with Session(client.app.state.engine) as db:
+            return db.get(WeeklyTodo, row["id"]).completed_at
+
+    assert completed_at() is None
+    before = datetime.now(UTC)
+    assert client.patch(route, json={"version": 1, "done": True}).status_code == 200
+    first = completed_at()
+    assert before <= first <= datetime.now(UTC)
+    assert client.patch(route, json={"version": 1, "done": False}).status_code == 409
+    assert client.patch(route, json={"version": 2, "done": True}).status_code == 200
+    assert client.patch(route, json={"version": 3, "text": "更正送货日期"}).status_code == 200
+    assert completed_at() == first
+    assert client.patch(route, json={"version": 4, "done": False}).status_code == 200
+    assert completed_at() is None
+    assert client.patch(route, json={"version": 5, "done": True}).status_code == 200
+    assert completed_at() >= first
+
+
+def test_legacy_done_todo_does_not_gain_an_invented_completion_timestamp():
+    client = _client()
+    row = client.post(URL, json={"date": "2026-12-21", "text": "已处理事项"}).json()
+    with Session(client.app.state.engine) as db, db.begin():
+        db.get(WeeklyTodo, row["id"]).done = True
+    response = client.patch(f"{URL}/{row['id']}", json={"version": 1, "done": True})
+    assert response.status_code == 200
+    with Session(client.app.state.engine) as db:
+        assert db.get(WeeklyTodo, row["id"]).completed_at is None

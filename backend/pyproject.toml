@@ -13,6 +13,7 @@ dependencies = [
     "httpx>=0.28.1,<1",
     "PyJWT>=2.8,<3",
     "sqlalchemy>=2.0,<2.1",
+    "tzdata==2026.2; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

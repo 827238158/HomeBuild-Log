@@ -55,6 +55,8 @@
 .weekly-days [aria-pressed=true] strong { color: inherit; }
 .weekly-form { display: flex; align-items: flex-start; gap: 12px; }
 .weekly-form--edit { flex-direction: column; }
+.weekly-actions { flex: none; max-width: 100%; }
+.weekly-actions > button { white-space: nowrap; }
 .weekly-form .source-input-wrap[data-voice-status=idle] .source-input-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

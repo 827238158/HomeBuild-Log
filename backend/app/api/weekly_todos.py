@@ -3,10 +3,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, literal, select, update
 from sqlalchemy.orm import Session
 
 from app.api.domain import User, _db
+from app.db_types import UTCDateTime
 from app.models import WeeklyTodo
 
 router = APIRouter(prefix="/weekly-todos", tags=["weekly-todos"])
@@ -66,6 +67,15 @@ def change_todo(request: Request, user: User, todo_id: str, body: Changes) -> To
     if not values or None in values.values():
         raise HTTPException(422, "请填写要修改的待办内容、日期或完成状态。")
     with _db(request) as db, db.begin():
+        if values.get("done") is True:
+            # 仅首次勾选记录完成时间，保留旧已完成事项的未知时间。
+            completed_now = literal(dt.datetime.now(dt.UTC), type_=UTCDateTime())
+            values["completed_at"] = case(
+                (WeeklyTodo.done.is_(False), completed_now),
+                else_=WeeklyTodo.completed_at,
+            )
+        elif values.get("done") is False:
+            values["completed_at"] = None
         # 在同一条写入语句校验版本，避免多设备编辑互相覆盖。
         row = db.scalar(
             update(WeeklyTodo)

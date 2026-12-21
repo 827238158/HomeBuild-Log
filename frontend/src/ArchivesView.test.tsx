@@ -13,6 +13,10 @@ vi.mock('./domainApi', () => ({
   listEntities: vi.fn(),
   listSpaces: vi.fn(),
   mergeArchive: vi.fn(),
+  updateEntity: vi.fn(),
+  updateSpace: vi.fn(),
+  listArchiveSplitRecords: vi.fn(),
+  splitArchive: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -22,6 +26,88 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+it('修改档案时预填原有值，重名后保留草稿，只提交变更字段', async () => {
+  const item = { id: 'old', name: '原商家', contact: '市场店', notes: '旧备注' }
+  vi.mocked(api.listEntities).mockResolvedValue([item])
+  vi.mocked(api.updateEntity).mockRejectedValueOnce(new HttpError('已有相同档案', 409, 'archive_duplicate', {
+    matches: [{ id: 'other', name: '重名商家' }],
+  })).mockImplementation(async () => {
+    const saved = { ...item, name: '新名字', contact: null }
+    vi.mocked(api.listEntities).mockResolvedValue([saved])
+    return saved
+  })
+  render(<ArchivesView initialType="vendors" />)
+  fireEvent.click(await screen.findByRole('button', { name: '修改商家 原商家 · 市场店' }))
+  const panel = screen.getByRole('region', { name: '修改档案' })
+  const name = within(panel).getByLabelText('商家名称')
+  expect(name).toHaveProperty('value', '原商家')
+  fireEvent.change(name, { target: { value: '重名商家' } })
+  fireEvent.click(within(panel).getByRole('button', { name: '保存修改' }))
+  expect((await within(panel).findByRole('alert')).textContent).toContain('已存在相同档案')
+  expect(name).toHaveProperty('value', '重名商家')
+  fireEvent.change(name, { target: { value: '新名字' } })
+  fireEvent.change(within(panel).getByLabelText('联系方式（可选）'), { target: { value: '' } })
+  fireEvent.click(within(panel).getByRole('button', { name: '保存修改' }))
+  await screen.findByText('商家“新名字”已修改。')
+  expect(api.updateEntity).toHaveBeenLastCalledWith('vendors', 'old', { name: '新名字', contact: null })
+  expect(api.createEntity).not.toHaveBeenCalled()
+})
+
+it('拆分须勾选关联记录，并提交其当前版本', async () => {
+  const source = { id: 'old', name: '原商家' }
+  const item = { id: 'new', name: '新商家' }
+  vi.mocked(api.listEntities).mockResolvedValue([source])
+  vi.mocked(api.listArchiveSplitRecords).mockResolvedValue([
+    { id: 'one', title: '送货付款', record_type: 'ledger', occurred_date: '2026-12-10', version: 2, required_record_ids: ['two'] },
+    { id: 'two', title: '送货退款', record_type: 'ledger', occurred_date: '2026-12-11', version: 3, required_record_ids: ['one'] },
+    { id: 'three', title: '其他付款', record_type: 'ledger', occurred_date: null, version: 1 },
+  ])
+  vi.mocked(api.splitArchive).mockImplementation(async () => {
+    vi.mocked(api.listEntities).mockResolvedValue([source, item])
+    return { item, moved_record_count: 2 }
+  })
+  render(<ArchivesView initialType="vendors" />)
+  fireEvent.click(await screen.findByRole('button', { name: '拆分商家 原商家' }))
+  const panel = screen.getByRole('region', { name: '拆分档案' })
+  fireEvent.change(within(panel).getByLabelText('商家名称'), { target: { value: '新商家' } })
+  const submit = within(panel).getByRole('button', { name: '拆分并移动记录' })
+  expect(submit).toHaveProperty('disabled', true)
+  fireEvent.click(await within(panel).findByRole('checkbox', { name: /送货付款/ }))
+  expect(submit).toHaveProperty('disabled', true)
+  fireEvent.click(within(panel).getByRole('checkbox', { name: /送货退款/ }))
+  fireEvent.click(submit)
+  await screen.findByText('已将 2 条记录移到商家“新商家”。')
+  expect(api.splitArchive).toHaveBeenCalledWith('vendors', 'old', { name: '新商家' }, [
+    { id: 'one', version: 2 }, { id: 'two', version: 3 },
+  ])
+  expect(screen.getByText('原商家')).toBeTruthy()
+})
+
+it('拆分版本冲突后可重新读取，保留新档案名称并重新选择记录', async () => {
+  const row = { id: 'one', title: '送货款', record_type: 'ledger', occurred_date: null, version: 2 }
+  vi.mocked(api.listEntities).mockResolvedValue([{ id: 'old', name: '原商家' }])
+  vi.mocked(api.listArchiveSplitRecords).mockResolvedValueOnce([row]).mockResolvedValueOnce([{ ...row, version: 3 }])
+  vi.mocked(api.splitArchive)
+    .mockRejectedValueOnce(new HttpError('所选记录已更新', 409, 'archive_split_changed'))
+    .mockResolvedValueOnce({ item: { id: 'new', name: '新商家' }, moved_record_count: 1 })
+  render(<ArchivesView initialType="vendors" />)
+  fireEvent.click(await screen.findByRole('button', { name: '拆分商家 原商家' }))
+  const panel = screen.getByRole('region', { name: '拆分档案' })
+  const name = within(panel).getByLabelText('商家名称')
+  fireEvent.change(name, { target: { value: '新商家' } })
+  fireEvent.click(await within(panel).findByRole('checkbox', { name: /送货款/ }))
+  fireEvent.click(within(panel).getByRole('button', { name: '拆分并移动记录' }))
+  await within(panel).findByText('所选记录已更新')
+  fireEvent.click(within(panel).getByRole('button', { name: '重新读取关联记录' }))
+  const refreshed = await within(panel).findByRole('checkbox', { name: /送货款/ })
+  expect(refreshed).toHaveProperty('checked', false)
+  expect(name).toHaveProperty('value', '新商家')
+  fireEvent.click(refreshed)
+  fireEvent.click(within(panel).getByRole('button', { name: '拆分并移动记录' }))
+  await screen.findByText('已将 1 条记录移到商家“新商家”。')
+  expect(api.splitArchive).toHaveBeenLastCalledWith('vendors', 'old', { name: '新商家' }, [{ id: 'one', version: 3 }])
+})
 
 it('按类型搜索档案，并区分历史重复和规格不同的同名材料', async () => {
   vi.mocked(api.listEntities).mockImplementation(async type => type === 'materials' ? [

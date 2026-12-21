@@ -1,156 +1,34 @@
-# Docker 快速启动
+# Ubuntu Docker 快速启动
 
-用于在 Ubuntu 上从项目源码构建并启动 HomeBuild Log。
+需要 Git、已运行的 Docker Engine 和 Docker Compose v2。
 
-## 准备
-
-需要：
-
-- Ubuntu环境
-- 完整项目源码；
-- Docker Engine；
-- Docker Compose v2；
-- Git；
-
-部署会使用这些文件：
-
-| 文件 | 用途 |
-| --- | --- |
-| `Dockerfile` | 构建前端和后端镜像 |
-| `docker/entrypoint.sh` | 启动时执行数据库迁移并运行应用 |
-| `deploy/compose.yaml` | 设置镜像、端口、数据目录和重启策略 |
-| `deploy/.env.example` | 默认镜像标签、监听地址和端口 |
-| `deploy/verify.sh` | 检查容器与健康接口 |
-
-## 1. 构建镜像
-
-检查命令是否可用：
-
-```bash
-docker --version
-docker compose version
-git --version
-```
-
-配置docker pull国内镜像源：
-```bash
-sudo mkdir -p /etc/docker
-sudo tee /etc/docker/daemon.json <<-'EOF'
-{
-  "registry-mirrors": [
-    "https://docker.mirrors.ustc.edu.cn",
-    "https://hub-mirror.c.163.com",
-    "https://mirror.baidubce.com"
-  ]
-}
-EOF
-```
-
-重启docker生效，并检查：
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart docker
-docker info     # 查看输出里 Registry Mirrors 是否出现配置地址
-```
-
-获取源码并构建镜像：
-
-```bash
+```sh
 git clone https://github.com/827238158/HomeBuild-Log.git
 cd HomeBuild-Log
-sudo docker build --tag homebuild-log:4a-20260715 .
+sudo sh deploy/quick-start.sh
 ```
 
-## 2. 创建配置和数据目录
+脚本从当前 Git 提交构建镜像，创建 `deploy/.env` 和数据目录，并在应用健康后打印访问地址和首次密码的查看命令。默认访问 http://127.0.0.1:8000。首次构建会下载基础镜像和锁定的 Python、npm 依赖。国内镜像同步较慢时，可通过 `HOMEBUILD_BASE_IMAGE_PREFIX`、`HOMEBUILD_PIP_INDEX_URL` 和 `HOMEBUILD_NPM_REGISTRY` 指定其他已验证的来源。使用 Docker Hub 官方基础镜像时，传入空的 `HOMEBUILD_BASE_IMAGE_PREFIX=`。
 
-```bash
-cd deploy
-cp .env.example .env
-chmod 600 .env
+## 登录远程 Ubuntu
 
-sudo install -d -m 0750 .local-data
-sudo chown 10001:10001 .local-data
-```
-`.local-data/` 用于保存 SQLite 数据库、附件和认证配置。它不会因为删除或重建容器而自动消失，但仍应定期备份。AI Key 是可选项；如需使用AI分析功能，可编辑 `.env`。
+在自己的电脑运行以下命令，保持终端打开，再用本机浏览器访问 http://127.0.0.1:8000。
 
-## 3. 启动并验证
-
-```bash
-sudo docker compose --env-file .env up --detach
-sudo sh ./verify.sh
-```
-
-验证成功时会看到：
-
-```text
-HomeBuild Log 已通过容器健康检查。
-```
-
-还可以查看容器状态：
-
-```bash
-sudo docker compose --env-file .env ps
-```
-
-状态中的 `healthy` 表示应用、数据库和存储检查已经通过。
-
-默认访问地址：
-
-```text
-http://127.0.0.1:8000
-```
-
-首次启动生成的管理员密码可在容器日志中查看：
-
-```bash
-sudo docker compose --env-file .env logs --tail 100 app
-```
-
-### 4. 打开页面
-
-如果 Ubuntu 上有浏览器，直接访问：
-
-```text
-http://127.0.0.1:8000
-```
-
-如果 Ubuntu 是远程机器，可以在自己本机建立 SSH 隧道：
-
-```powershell
+```sh
 ssh -N -L 8000:127.0.0.1:8000 用户名@Ubuntu地址
 ```
 
-本地浏览器访问：
+## 启停和日志
 
-```text
-http://127.0.0.1:8000
-```
+在仓库的 `deploy` 目录执行：
 
-## 常用命令
-
-以下命令在 `HomeBuild-Log/deploy` 目录执行。
-
-```bash
-# 查看容器状态
+```sh
 sudo docker compose --env-file .env ps
-
-# 查看最近日志
 sudo docker compose --env-file .env logs --tail 100 app
-
-# 重启现有容器
-sudo docker compose --env-file .env restart app
-
-# 停止并删除容器
-sudo docker compose --env-file .env down
-
-# 再次创建并启动容器
-sudo docker compose --env-file .env up --detach
+sudo docker compose --env-file .env stop app
+sudo docker compose --env-file .env up --detach app
 ```
 
-`down` 不会删除 `deploy/.local-data/`。该目录保存数据库、附件和配置，不要随意删除；升级或迁移前应先备份。
+SQLite、附件和管理员配置都保存在 `deploy/.local-data/`。更新前保留可验证的数据副本。快速启动可重试相同版本，已有部署切换版本按 [源码更新流程](../memory/RUNBOOK.md#源码更新的默认路径) 操作。
 
-## 注意
-
-- 当前 Compose 默认使用本地镜像并设置了 `pull_policy: never`，不会从互联网拉取镜像。
-- `deploy.sh` 用于带镜像归档和 `SHA256SUMS` 的离线包，不适用于本教程的源码构建流程。
-- 默认只监听 `127.0.0.1`。不要直接暴露到公网；局域网部署需另行完成安全和访问验证。
+可选配置见 [内网 HTTPS](README-HTTPS-LAN.md)、[离线部署](README-UBUNTU.md) 和 [QQ 周待办推送](../memory/RUNBOOK.md#qq-周待办推送)。

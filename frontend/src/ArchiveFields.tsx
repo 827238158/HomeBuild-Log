@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { createEntity, createSpace, type EntityType } from './domainApi'
+import { createEntity, createSpace, updateEntity, updateSpace, type EntityType } from './domainApi'
 import { DropdownChevron } from './DropdownChevron'
 import { HttpError } from './http'
 import { useDropdown } from './useDropdown'
@@ -61,28 +61,49 @@ function conflictItems(reason: unknown): ArchiveItem[] {
   return Array.isArray(matches) ? matches : []
 }
 
-export function ArchiveCreate({ type, options, spaces = options, initialName = '', onCreated, onMatch, onCancel, onBusyChange }: {
+export function ArchiveCreate({ type, options, spaces = options, initialName = '', onCreated, onMatch, onCancel, onBusyChange,
+  editing, saveNew, children, submitLabel, submitDisabled = false }: {
   type: ArchiveType; options: ArchiveItem[]; spaces?: ArchiveItem[]; initialName?: string
   onCreated: (item: ArchiveItem) => void; onMatch?: (item: ArchiveItem) => void; onCancel: () => void
   onBusyChange?: (busy: boolean) => void
+  editing?: ArchiveItem
+  saveNew?: (payload: Record<string, unknown>) => Promise<ArchiveItem>
+  children?: (busy: boolean) => ReactNode
+  submitLabel?: string
+  submitDisabled?: boolean
 }) {
-  const [name, setName] = useState(initialName)
-  const [kind, setKind] = useState<keyof typeof spaceKinds>('room')
-  const [parentId, setParentId] = useState('')
-  const [details, setDetails] = useState<Record<string, string>>({})
+  const [name, setName] = useState(editing?.name ?? initialName)
+  const [kind, setKind] = useState((editing?.kind ?? 'room') as keyof typeof spaceKinds)
+  const [parentId, setParentId] = useState(typeof editing?.parent_id === 'string' ? editing.parent_id : '')
+  const [details, setDetails] = useState<Record<string, string>>(() => editing ? Object.fromEntries(
+    Object.entries(editing).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  ) : {})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [matches, setMatches] = useState<ArchiveItem[]>([])
   const submitting = useRef(false)
   const fields = type === 'materials' ? materialFields : type === 'participants' ? { role: '角色', contact: '联系方式' } : type === 'vendors' ? { contact: '联系方式' } : {}
-  const sameName = normalizeArchiveText(name) ? options.filter(item => normalizeArchiveText(item.name) === normalizeArchiveText(name)) : []
+  const sameName = normalizeArchiveText(name) ? options.filter(item => item.id !== editing?.id && normalizeArchiveText(item.name) === normalizeArchiveText(name)) : []
   const existing = matches.length ? matches : sameName
   const label = archiveLabels[type]
+  const onlyRoot = editing?.kind === 'house' && editing.parent_id == null &&
+    !spaces.some(space => space.id !== editing.id && space.kind === 'house' && space.parent_id == null)
+  const parentOptions = editing ? spaces.filter(space => {
+    const seen = new Set([editing.id])
+    let ancestor: ArchiveItem | undefined = space
+    while (ancestor) {
+      if (seen.has(ancestor.id)) return false
+      seen.add(ancestor.id)
+      const parent: unknown = ancestor.parent_id
+      ancestor = spaces.find(option => option.id === parent)
+    }
+    return true
+  }) : spaces
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    if (submitting.current) return
+    if (submitting.current || submitDisabled) return
     if (!normalizeArchiveText(name)) { setError('请输入档案名称。'); return }
     submitting.current = true
     setBusy(true)
@@ -91,13 +112,26 @@ export function ArchiveCreate({ type, options, spaces = options, initialName = '
     setMatches([])
     let item: ArchiveItem
     try {
-      item = type === 'spaces'
-        ? { ...await createSpace({ name, kind, parent_id: kind === 'house' ? null : parentId }) }
-        : await createEntity(type, { name, ...details })
+      const detailValues = Object.fromEntries(Object.keys(fields)
+        .filter(key => !editing || (details[key] ?? '') !== (editing[key] ?? ''))
+        .filter(key => editing || key in details)
+        .map(key => [key, details[key] || null]))
+      const payload = type === 'spaces' ? { name, kind,
+        parent_id: kind === 'house' ? (editing?.kind === 'house' ? editing.parent_id ?? null : null) : parentId }
+        : { name, ...detailValues, ...(editing && (details.notes ?? '') !== (editing.notes ?? '') ? { notes: details.notes || null } : {}) }
+      if (editing) {
+        const changed = Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== editing[key]))
+        item = Object.keys(changed).length === 0 ? editing
+          : type === 'spaces' ? { ...await updateSpace(editing.id, changed) } : await updateEntity(type, editing.id, changed)
+      } else {
+        item = saveNew ? await saveNew(payload)
+          : type === 'spaces' ? { ...await createSpace(payload) } : await createEntity(type, payload)
+      }
     } catch (reason) {
       const duplicates = conflictItems(reason)
       setMatches(duplicates)
-      setError(duplicates.length ? '已存在相同档案，请选用已有项或修改输入。' : reason instanceof HttpError ? reason.message : '保存档案失败，请重试。')
+      setError(duplicates.length ? (onMatch ? '已存在相同档案，请选用已有项或修改输入。' : '已存在相同档案，请修改输入。')
+        : reason instanceof HttpError ? reason.message : '保存档案失败，请重试。')
       return
     } finally {
       submitting.current = false
@@ -113,10 +147,12 @@ export function ArchiveCreate({ type, options, spaces = options, initialName = '
   return <form className="archive-create" onSubmit={submit}>
     <label className="field-stack"><span>{label}名称</span><input required maxLength={200} value={name} disabled={busy} onChange={event => { setName(event.target.value); revise() }} /></label>
     {type === 'spaces' && <div className="archive-create__details">
-      <label className="field-stack"><span>空间类型</span><select value={kind} disabled={busy} onChange={event => { setKind(event.target.value as keyof typeof spaceKinds); revise() }}>{Object.entries(spaceKinds).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
-      {kind !== 'house' && <label className="field-stack"><span>上级空间</span><select required value={parentId} disabled={busy} onChange={event => { setParentId(event.target.value); revise() }}><option value="">请选择上级空间</option>{spaces.map(space => <option key={space.id} value={space.id}>{spacePath(space, spaces)}</option>)}</select></label>}
+      <label className="field-stack"><span>空间类型</span><select value={kind} disabled={busy || onlyRoot} onChange={event => { setKind(event.target.value as keyof typeof spaceKinds); revise() }}>{Object.entries(spaceKinds).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+      {kind !== 'house' && <label className="field-stack"><span>上级空间</span><select required value={parentId} disabled={busy} onChange={event => { setParentId(event.target.value); revise() }}><option value="">请选择上级空间</option>{parentOptions.map(space => <option key={space.id} value={space.id}>{spacePath(space, spaces)}</option>)}</select></label>}
     </div>}
     {Object.keys(fields).length > 0 && <div className="archive-create__details">{Object.entries(fields).map(([key, text]) => <label className="field-stack" key={key}><span>{text}（可选）</span><input value={details[key] ?? ''} disabled={busy} onChange={event => { setDetails({ ...details, [key]: event.target.value }); revise() }} /></label>)}</div>}
+    {editing && type !== 'spaces' && <label className="field-stack"><span>备注（可选）</span><textarea rows={2} value={details.notes ?? ''} disabled={busy} onChange={event => { setDetails({ ...details, notes: event.target.value }); revise() }} /></label>}
+    {children?.(busy)}
     {error && <p role="alert">{error}</p>}
     {existing.length > 0 && <div className="archive-create__matches">
       <p>{matches.length ? '匹配的档案' : '已有同名档案'}</p>
@@ -125,7 +161,7 @@ export function ArchiveCreate({ type, options, spaces = options, initialName = '
         : archiveItemLabel(type, item, spaces)}</li>)}</ul>
     </div>}
     <div className="archive-create__actions">
-      <button className="primary-button" type="submit" disabled={busy}>{busy ? '保存中…' : `新增${label}`}</button>
+      <button className="primary-button" type="submit" disabled={busy || submitDisabled}>{busy ? '保存中…' : submitLabel ?? (editing ? '保存修改' : `新增${label}`)}</button>
       <button className="secondary-button" type="button" disabled={busy} onClick={onCancel}>取消</button>
     </div>
   </form>

@@ -1,15 +1,18 @@
-# syntax=docker/dockerfile:1.7
+ARG NODE_IMAGE=node:24.17.0-alpine3.23
+ARG PYTHON_IMAGE=python:3.13.14-slim-bookworm
 
-FROM node:24.17.0-alpine3.23 AS frontend-builder
+FROM ${NODE_IMAGE} AS frontend-builder
+ARG NPM_REGISTRY=https://registry.npmjs.org/
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN npm ci --registry "$NPM_REGISTRY" --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.13.14-slim-bookworm AS runtime
+FROM ${PYTHON_IMAGE} AS runtime
 
 ARG APP_VERSION=4a-20260715
+ARG PIP_INDEX_URL=https://pypi.org/simple/
 LABEL org.opencontainers.image.title="HomeBuild Log" \
       org.opencontainers.image.version="${APP_VERSION}"
 
@@ -22,7 +25,7 @@ RUN groupadd --gid 10001 homebuild \
 
 WORKDIR /app/backend
 COPY backend/requirements.runtime.lock ./requirements.runtime.lock
-RUN python -m pip install --no-cache-dir --requirement requirements.runtime.lock
+RUN python -m pip install --no-cache-dir --index-url "$PIP_INDEX_URL" --requirement requirements.runtime.lock
 
 COPY backend/alembic.ini ./alembic.ini
 COPY backend/migrations/ ./migrations/
@@ -31,6 +34,7 @@ COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/dist/
 COPY docker/entrypoint.sh /usr/local/bin/homebuild-entrypoint
 
 RUN mkdir -p /app/.local-data \
+    && install -d -o 10001 -g 10001 -m 0750 /state \
     && chown -R 10001:10001 /app/.local-data \
     && chmod 0755 /usr/local/bin/homebuild-entrypoint
 

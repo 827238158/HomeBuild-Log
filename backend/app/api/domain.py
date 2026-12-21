@@ -169,6 +169,19 @@ class ArchiveMergeInput(BaseModel):
     allow_distinct: bool = False
 
 
+ArchiveType = Literal["spaces", "materials", "participants", "vendors", "stages"]
+
+
+class ArchiveSplitRecord(BaseModel):
+    id: str = Field(min_length=1, max_length=32)
+    version: int = Field(ge=1, strict=True)
+
+
+class ArchiveSplitInput(BaseModel):
+    archive: dict[str, Any]
+    records: list[ArchiveSplitRecord] = Field(min_length=1)
+
+
 class RelationInput(BaseModel):
     from_record_id: str
     to_record_id: str
@@ -352,20 +365,25 @@ def _validate_parent(db: Session, parent_id: str | None, current_id: str | None 
             raise HTTPException(status_code=400, detail="空间父级链无效。")
 
 
+def _new_space(db: Session, body: SpaceInput) -> dict[str, Any]:
+    _validate_parent(db, body.parent_id)
+    values = body.model_dump()
+    _check_archive_duplicate(db, "spaces", values)
+    space = Space(project_id=DEFAULT_PROJECT_ID, **values)
+    db.add(space)
+    db.flush()
+    result = _space_json(space)
+    log_audit(db, "create", "spaces", space.id, after=result)
+    return result
+
+
 @router.post("/spaces", status_code=201)
 def create_space(request: Request, body: SpaceInput, user: User) -> dict[str, Any]:
     db = _db(request)
     try:
         _lock_archive_write(db)
         _current_project(db)
-        _validate_parent(db, body.parent_id)
-        values = body.model_dump()
-        _check_archive_duplicate(db, "spaces", values)
-        space = Space(project_id=DEFAULT_PROJECT_ID, **values)
-        db.add(space)
-        db.flush()
-        result = _space_json(space)
-        log_audit(db, "create", "spaces", space.id, after=result)
+        result = _new_space(db, body)
         db.commit()
         return result
     finally:
@@ -381,7 +399,17 @@ def update_space(space_id: str, request: Request, body: SpaceUpdate, user: User)
         if space is None or space.project_id != DEFAULT_PROJECT_ID:
             raise _not_found("空间")
         changes = body.model_dump(exclude_unset=True)
+        if any(field in changes and changes[field] is None for field in ("name", "kind")):
+            raise HTTPException(status_code=422, detail="空间名称和类型不能为空。")
         _validate_parent(db, changes.get("parent_id"), space.id)
+        if (
+            space.kind == "house" and space.parent_id is None
+            and (changes.get("kind", space.kind) != "house" or changes.get("parent_id") is not None)
+            and not _another_root_house_exists(db, space.id)
+        ):
+            raise HTTPException(
+                status_code=409, detail="请先建立另一个根房屋，再调整最后一个根房屋。",
+            )
         before = _space_json(space)
         _check_archive_duplicate(db, "spaces", changes, before)
         for key, value in changes.items():
@@ -492,19 +520,24 @@ def _list_entities(entity_type: str, request: Request) -> list[dict[str, Any]]:
         db.close()
 
 
+def _new_entity(db: Session, entity_type: str, body: NamedEntityInput) -> dict[str, Any]:
+    model = ENTITY_MODELS[entity_type]
+    values = body.model_dump(include=ENTITY_FIELDS[entity_type])
+    _check_archive_duplicate(db, entity_type, values)
+    entity = model(project_id=DEFAULT_PROJECT_ID, **values)
+    db.add(entity)
+    db.flush()
+    result = _entity_json(entity, entity_type)
+    log_audit(db, "create", model.__tablename__, entity.id, after=result)
+    return result
+
+
 def _create_entity(entity_type: str, request: Request, body: NamedEntityInput) -> dict[str, Any]:
     db = _db(request)
     try:
         _lock_archive_write(db)
         _current_project(db)
-        model = ENTITY_MODELS[entity_type]
-        values = body.model_dump(include=ENTITY_FIELDS[entity_type])
-        _check_archive_duplicate(db, entity_type, values)
-        entity = model(project_id=DEFAULT_PROJECT_ID, **values)
-        db.add(entity)
-        db.flush()
-        result = _entity_json(entity, entity_type)
-        log_audit(db, "create", model.__tablename__, entity.id, after=result)
+        result = _new_entity(db, entity_type, body)
         db.commit()
         return result
     finally:
@@ -523,6 +556,8 @@ def _update_entity(
             raise _not_found("共享实体")
         before = _entity_json(entity, entity_type)
         values = body.model_dump(exclude_unset=True, include=ENTITY_FIELDS[entity_type])
+        if any(field in values and values[field] is None for field in ("name", "sort_order")):
+            raise HTTPException(status_code=422, detail="档案名称和排序不能为空。")
         _check_archive_duplicate(db, entity_type, values, before)
         for key, value in values.items():
             setattr(entity, key, value)
@@ -681,7 +716,7 @@ def _merge_entity_details(archive_type: str, source: Any, target: Any) -> None:
 
 @router.post("/archives/{archive_type}/merge")
 def merge_archive(
-    archive_type: Literal["spaces", "materials", "participants", "vendors", "stages"],
+    archive_type: ArchiveType,
     request: Request, body: ArchiveMergeInput, user: User,
 ) -> dict[str, Any]:
     if body.source_id == body.target_id:
@@ -733,6 +768,126 @@ def merge_archive(
         return {"item": result, "moved_record_count": len(record_ids)}
     finally:
         db.close()
+
+
+def _split_source(db: Session, archive_type: ArchiveType, source_id: str) -> Any:
+    model = Space if archive_type == "spaces" else ENTITY_MODELS[archive_type]
+    source = db.get(model, source_id)
+    if source is None or source.project_id != DEFAULT_PROJECT_ID:
+        label = "空间" if archive_type == "spaces" else ENTITY_LABELS[archive_type]
+        raise _not_found(label)
+    return source
+
+
+def _archive_split_records(db: Session, archive_type: ArchiveType, source_id: str) -> list[Record]:
+    record_id, archive_id = ARCHIVE_RECORD_REFS[archive_type]
+    return list(db.scalars(select(Record).where(
+        Record.project_id == DEFAULT_PROJECT_ID,
+        Record.id.in_(select(record_id).where(archive_id == source_id)),
+    ).order_by(Record.occurred_date.desc().nulls_last(), Record.created_at.desc(), Record.id)))
+
+
+def _refund_parents(db: Session, record_ids: list[str]) -> dict[str, str]:
+    if not record_ids:
+        return {}
+    return dict(db.execute(select(LedgerDetail.record_id, LedgerDetail.refund_of_record_id).where(
+        LedgerDetail.record_id.in_(record_ids), LedgerDetail.refund_of_record_id.is_not(None),
+    )).tuples().all())
+
+
+def _vendor_refund_groups(db: Session, record_ids: list[str]) -> dict[str, set[str]]:
+    if not record_ids:
+        return {}
+    parents = set(record_ids) | set(_refund_parents(db, record_ids).values())
+    groups: dict[str, set[str]] = {}
+    for refund_id, parent_id in db.execute(
+        select(LedgerDetail.record_id, LedgerDetail.refund_of_record_id)
+        .where(LedgerDetail.refund_of_record_id.in_(parents))
+    ):
+        groups.setdefault(parent_id, {parent_id}).add(refund_id)
+    return {record_id: group for group in groups.values() for record_id in group}
+
+
+@router.get("/archives/{archive_type}/{source_id}/split-records")
+def list_archive_split_records(
+    archive_type: ArchiveType, source_id: str, request: Request, user: User,
+) -> list[dict[str, Any]]:
+    with _db(request) as db:
+        _split_source(db, archive_type, source_id)
+        records = _archive_split_records(db, archive_type, source_id)
+        record_ids = {record.id for record in records}
+        groups = _vendor_refund_groups(db, list(record_ids)) if archive_type == "vendors" else {}
+        return [{
+            "id": record.id,
+            "title": record.title,
+            "record_type": record.record_type,
+            "occurred_date": record.occurred_date,
+            "version": record.version,
+            "required_record_ids": sorted(
+                (groups.get(record.id, set()) & record_ids) - {record.id}
+            ),
+            "blocked_reason": (
+                "这笔付款和退款使用不同的商家，请先核对账目归属。"
+                if groups.get(record.id, set()) - record_ids else None
+            ),
+        } for record in records]
+
+
+@router.post("/archives/{archive_type}/{source_id}/split", status_code=201)
+def split_archive(
+    archive_type: ArchiveType, source_id: str, request: Request,
+    body: ArchiveSplitInput, user: User,
+) -> dict[str, Any]:
+    selected = {item.id: item.version for item in body.records}
+    if len(selected) != len(body.records):
+        raise HTTPException(status_code=422, detail="请勿重复选择关联记录。")
+    try:
+        new_archive = (
+            SpaceInput.model_validate(body.archive) if archive_type == "spaces"
+            else NamedEntityInput.model_validate(body.archive)
+        )
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+        raise HTTPException(status_code=422, detail=errors) from exc
+
+    with _db(request) as db:
+        _lock_archive_write(db)
+        source = _split_source(db, archive_type, source_id)
+        records = {record.id: record.version for record in _archive_split_records(
+            db, archive_type, source_id,
+        )}
+        if any(records.get(record_id) != version for record_id, version in selected.items()):
+            raise HTTPException(status_code=409, detail={
+                "code": "archive_split_changed",
+                "message": "所选记录已更新或已解除关联，请重新加载后再选择。",
+            })
+        if archive_type == "vendors":
+            groups = _vendor_refund_groups(db, list(selected))
+            if any(groups.get(record_id, set()) - selected.keys() for record_id in selected):
+                raise HTTPException(status_code=409, detail={
+                    "code": "archive_split_refund_group",
+                    "message": "请选择同一商家的原付款及全部关联退款一起迁移。",
+                })
+
+        item = (
+            _new_space(db, new_archive) if isinstance(new_archive, SpaceInput)
+            else _new_entity(db, archive_type, new_archive)
+        )
+        version_ids = selected.keys() | set(_refund_parents(db, list(selected)).values())
+        db.execute(update(Record).where(
+            Record.project_id == DEFAULT_PROJECT_ID, Record.id.in_(version_ids),
+        ).values(version=Record.version + 1, updated_at=_now()))
+        record_id, archive_id = ARCHIVE_RECORD_REFS[archive_type]
+        # 仅迁移勾选的正式记录。新档案的 ID 尚未被引用，无需合并去重。
+        db.execute(update(archive_id.table).where(
+            archive_id == source_id, record_id.in_(selected.keys()),
+        ).values({archive_id: item["id"]}))
+        log_audit(db, "split", source.__tablename__, source.id, after={
+            "new_archive": item,
+            "record_ids": list(selected),
+        })
+        db.commit()
+        return {"item": item, "moved_record_count": len(selected)}
 
 
 def _entity_list_endpoint(entity_type: str):

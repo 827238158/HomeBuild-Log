@@ -4,6 +4,7 @@ import {
   type ArchiveItem, type ArchiveType,
 } from './ArchiveFields'
 import { deleteEntity, deleteSpace, listEntities, listSpaces, mergeArchive } from './domainApi'
+import { ArchiveSplit } from './ArchiveSplit'
 import { HttpError } from './http'
 import { useNavigationGuard } from './navigationGuard'
 import './archives-view.css'
@@ -23,6 +24,7 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   const [items, setItems] = useState<ArchiveItem[]>([])
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
+  const [rowAction, setRowAction] = useState<{ id: string; kind: 'edit' | 'split' } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [merging, setMerging] = useState(false)
   const [mergeSourceId, setMergeSourceId] = useState('')
@@ -36,11 +38,13 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   const locatedRow = useRef<HTMLLIElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const createArea = useRef<HTMLDivElement>(null)
+  const rowActionArea = useRef<HTMLDivElement>(null)
+  const rowActionTrigger = useRef<HTMLButtonElement>(null)
   const mergeForm = useRef<HTMLFormElement>(null)
   const mergeTrigger = useRef<HTMLButtonElement>(null)
   const label = archiveLabels[type]
   const pendingAction = deleting || merging
-  useNavigationGuard(creating)
+  useNavigationGuard(creating || !!rowAction)
 
   useEffect(() => {
     let active = true
@@ -61,7 +65,8 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
 
   useEffect(() => {
     if (creating) createArea.current?.querySelector('input')?.focus()
-  }, [creating])
+    if (rowAction) rowActionArea.current?.querySelector('input')?.focus({ preventScroll: true })
+  }, [creating, rowAction])
 
   useEffect(() => {
     if (mergeSourceId) mergeForm.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
@@ -92,12 +97,26 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
 
   function locate(item: ArchiveItem, message: string) {
     // 立即定位档案，再重新读取列表与重复标记。
-    setItems(current => current.some(row => row.id === item.id) ? current : [...current, item])
+    setItems(current => current.some(row => row.id === item.id) ? current.map(row => row.id === item.id ? { ...row, ...item } : row) : [...current, item])
     setRevision(value => value + 1)
     setCreating(false)
+    setRowAction(null)
     setQuery('')
     setLocatedId(item.id)
     setFeedback(message)
+  }
+
+  function openRowAction(item: ArchiveItem, kind: 'edit' | 'split', button: HTMLButtonElement) {
+    rowActionTrigger.current = button
+    setRowAction({ id: item.id, kind })
+    setActionError('')
+    setFeedback('')
+    setLocatedId('')
+  }
+
+  function cancelRowAction() {
+    setRowAction(null)
+    requestAnimationFrame(() => rowActionTrigger.current?.focus({ preventScroll: true }))
   }
 
   async function remove(item: ArchiveItem) {
@@ -164,7 +183,7 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
   return <section className="view-panel archives-view" aria-labelledby="archives-title">
     <header>
       <h2 id="archives-title">装修档案</h2>
-      <button ref={addButton} type="button" className="primary-button" disabled={creating || loading || !!loadError || pendingAction || !!mergeSourceId} onClick={() => {
+      <button ref={addButton} type="button" className="primary-button" disabled={creating || loading || !!loadError || pendingAction || !!mergeSourceId || !!rowAction} onClick={() => {
         setCreating(true)
         setActionError('')
         setFeedback('')
@@ -173,7 +192,7 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
     </header>
     <div className="archives-view__categories" role="group" aria-label="档案分类">
       {categories.map(category => <button key={category} type="button" className="secondary-button" aria-pressed={category === type}
-        disabled={creating || pendingAction} onClick={() => switchType(category)}>{archiveLabels[category]}</button>)}
+        disabled={creating || pendingAction || !!rowAction} onClick={() => switchType(category)}>{archiveLabels[category]}</button>)}
     </div>
     {creating && <div ref={createArea}><ArchiveCreate type={type} options={items} spaces={spaces} initialName={query.trim()}
       onCreated={item => locate(item, `${label}“${item.name}”已新增。`)}
@@ -182,7 +201,7 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
     <div className="archives-view__tools">
       <label className="field-stack">
         <span>搜索{label}</span>
-        <input type="search" value={query} disabled={creating || !!mergeSourceId} onChange={event => { setQuery(event.target.value); setLocatedId('') }} />
+        <input type="search" value={query} disabled={creating || !!mergeSourceId || !!rowAction} onChange={event => { setQuery(event.target.value); setLocatedId('') }} />
       </label>
       {!loading && !loadError && <span className="muted">{visible.length} 项</span>}
     </div>
@@ -200,7 +219,8 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
         // 页面搜索只筛选展示行，保留档案可从完整列表中搜索。
         const targets = mergeOpen ? items.filter(target => canMergeInto(item, target)) : []
         const selectedTarget = mergeOpen ? targets.find(target => target.id === mergeTargetId) : undefined
-        const actionsDisabled = pendingAction || creating || loading || !!loadError || !!mergeSourceId
+        const rowMode = rowAction?.id === item.id ? rowAction.kind : null
+        const actionsDisabled = pendingAction || creating || loading || !!loadError || !!mergeSourceId || !!rowAction
         return <li key={item.id} ref={located ? locatedRow : undefined} tabIndex={located ? -1 : undefined}
           className={located ? 'archives-view__located' : undefined}>
           <div className="archives-view__item">
@@ -212,6 +232,10 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
             {item.duplicate === true && typeof item.notes === 'string' && item.notes.trim() && <small className="muted">{item.notes}</small>}
           </div>
           <div className="archives-view__actions">
+            <button type="button" className="secondary-button" aria-expanded={rowMode === 'edit'} aria-label={`修改${label} ${itemLabel}`}
+              disabled={actionsDisabled} onClick={event => openRowAction(item, 'edit', event.currentTarget)}>修改</button>
+            {item.record_count !== 0 && <button type="button" className="secondary-button" aria-expanded={rowMode === 'split'} aria-label={`拆分${label} ${itemLabel}`}
+              disabled={actionsDisabled} onClick={event => openRowAction(item, 'split', event.currentTarget)}>拆分</button>}
             {items.some(target => canMergeInto(item, target)) && <button type="button" className="secondary-button" aria-expanded={mergeOpen}
               aria-label={`合并${label} ${itemLabel}`} disabled={actionsDisabled} onClick={event => {
                 const duplicates = items.filter(target => canMergeInto(item, target) && shareDuplicateGroup(item, target))
@@ -224,6 +248,13 @@ export function ArchivesView({ initialType }: { initialType: ArchiveType }) {
             {systemRoot ? <small className="muted">系统根空间不可删除</small> : hasChildren ? <small className="muted">含下级空间，无法删除</small>
               : <button type="button" className="danger-button" aria-label={`删除${itemLabel}`} disabled={actionsDisabled} onClick={() => void remove(item)}>删除</button>}
           </div>
+          {rowMode && <div ref={rowActionArea} className="archives-view__merge" role="region" aria-label={rowMode === 'edit' ? '修改档案' : '拆分档案'}>
+            {rowMode === 'edit'
+              ? <ArchiveCreate type={type} options={items} spaces={spaces} editing={item} onCancel={cancelRowAction}
+                onCreated={saved => locate(saved, `${label}“${saved.name}”已修改。`)} />
+              : <ArchiveSplit type={type} source={item} options={items} onCancel={cancelRowAction}
+                onSaved={(saved, count) => locate(saved, `已将 ${count} 条记录移到${label}“${saved.name}”。`)} />}
+          </div>}
           {mergeOpen && <form ref={mergeForm} className="archives-view__merge" aria-label="合并档案" onSubmit={event => void merge(event, item, selectedTarget)}>
             <ArchivePicker type={type} label="保留档案" options={targets} spaces={spaces} value={mergeTargetId}
               required disabled={pendingAction} allowCreate={false} describeOption={recordCountLabel} onChange={ids => {

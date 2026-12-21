@@ -4,6 +4,7 @@
 
 | 日期 | 事项 | 摘要 |
 | --- | --- | --- |
+| 2026-12-21 | Ubuntu 启用 QQ 周待办推送 | 指定窗口为北京时间 09:30、12:50、17:00、21:00。基于线上 44435f90 镜像离线部署 `homebuild-log:44435f90-qq25-bd8e58a832e0`。迁移至 0025，业务表计数一致，HTTPS 健康，推送独立只读。恢复点为 `deploy/.deployment-backups/local-data-pre-qq25-20261221T111231Z.tar.gz`，已校验归档与 SHA-256。 |
 | 2026-12-21 | 文本 AI 主备切换 | 本机与 Ubuntu 运行配置调整为 DeepSeek 主用、MiMo 备用，已复核顺序。语音仍用 MiMo。 |
 | 2026-11-09 | Ubuntu 正式库批量建立主题 | 按正式记录超过 15 条建立 4 个进行中主题，增加 100 条正式记录关联和 3 条踩坑关联，覆盖 99 条正式记录与 3 条踩坑。复用服务端主题关联、版本和审计逻辑在单一事务提交，提交后详情及 SQLite 完整性校验通过。写入前在线备份位于应用容器持久化路径 `/app/.local-data/backups/pre-topic-batch-5p279ymw.sqlite3`，SHA-256 为 `1bbe6ba8ee4acb4cc9b3d0568d00257b3cca791dc489e62a9c251bd4fe6e5c63`。 |
 | 2026-10-30 | 退款未知结果处理与UI交互修复 | 修复响应已保存但丢失后改备注可重复退款的链路：未确认前锁原UUID／内容，版本冲突仍重试同一笔；仅同请求的服务端明确回执解除未知状态。补一次导航确认、真实菜单优先Escape及全退焦点回退，无新迁移，未部署或修改真实账目；运行验证快照与实机边界见CURRENT。 |
@@ -96,3 +97,5 @@
 - 2026-11-30：Ubuntu 更新至 `ad602d4a2a30`，完整 Git bundle 经两端验证并快进；以 DaoCloud、npmmirror、阿里云 PyPI 构建并切换应用，无迁移、未创建恢复点。容器 healthy，SQLite 完整性 ok、revision 0023，Ubuntu 局域网地址 HTTP/HTTPS 健康接口均为 200；Caddy 保留运行，Mihomo 未开启。真实设备及新功能仍待验收。
 
 - 2026-12-17：Ubuntu 经校验的 Git bundle 快进至 GitHub `ae163ecc9d71`，用 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用。无数据库迁移、未创建恢复点，未操作真实档案合并。新容器 healthy，SQLite 完整性 ok、revision 0023；内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验。Caddy 保持运行，Mihomo 未启用。
+
+- 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 GitHub `44435f90e1ff`，通过 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用，迁移真实库至 `0024_add_weekly_todos`，建立独立周待办表。按小主此前要求未创建恢复点；旧镜像不能直接用于已升级数据库。新容器 healthy，SQLite 完整性 ok，周待办表结构已核验，内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验；Caddy 运行，Mihomo inactive。

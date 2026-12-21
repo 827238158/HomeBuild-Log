@@ -491,6 +491,8 @@ export const createSpace = (payload: Record<string, unknown>) =>
   })
 export const deleteSpace = (id: string) =>
   requestJson<void>(`${API_BASE}/spaces/${id}`, { method: 'DELETE' })
+export const updateSpace = (id: string, payload: Record<string, unknown>) =>
+  requestJson<SpaceEntry>(`${API_BASE}/spaces/${id}`, { method: 'PATCH', body: JSON.stringify(payload) })
 
 export type EntityType = 'materials' | 'vendors' | 'participants' | 'stages'
 export const listEntities = (type: EntityType) =>
@@ -502,10 +504,31 @@ export const createEntity = (type: EntityType, payload: Record<string, unknown>)
   })
 export const deleteEntity = (type: EntityType, id: string) =>
   requestJson<void>(`${API_BASE}/${type}/${id}`, { method: 'DELETE' })
+export const updateEntity = (type: EntityType, id: string, payload: Record<string, unknown>) =>
+  requestJson<NamedEntity>(`${API_BASE}/${type}/${id}`, { method: 'PATCH', body: JSON.stringify(payload) })
 export const mergeArchive = (type: EntityType | 'spaces', sourceId: string, targetId: string, allowDistinct = false) =>
   requestJson<{ item: NamedEntity; moved_record_count: number }>(`${API_BASE}/archives/${type}/merge`, {
     method: 'POST',
     body: JSON.stringify({ source_id: sourceId, target_id: targetId, allow_distinct: allowDistinct }),
+  })
+
+export interface ArchiveSplitRecord {
+  id: string
+  title: string
+  record_type: string
+  occurred_date: string | null
+  version: number
+  required_record_ids?: string[]
+  blocked_reason?: string | null
+}
+
+export const listArchiveSplitRecords = (type: EntityType | 'spaces', id: string) =>
+  requestJson<ArchiveSplitRecord[]>(`${API_BASE}/archives/${type}/${id}/split-records`)
+export const splitArchive = (type: EntityType | 'spaces', id: string, archive: Record<string, unknown>,
+  records: Pick<ArchiveSplitRecord, 'id' | 'version'>[]) =>
+  requestJson<{ item: NamedEntity; moved_record_count: number }>(`${API_BASE}/archives/${type}/${id}/split`, {
+    method: 'POST',
+    body: JSON.stringify({ archive, records }),
   })
 
 export const listRelations = (recordId?: string) =>

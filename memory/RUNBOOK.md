@@ -12,7 +12,11 @@
 
 ## Windows 本地启动
 
-优先使用根目录 `HomeBuild-Log.cmd`。菜单可启动前后端、停止由菜单启动的进程、查看状态和打开网页。
+安装 Python 3.13 和 Node.js 24（含 npm）后，在仓库根目录执行 `.\HomeBuild-Log.cmd`。首次启动询问是否安装锁定依赖。后端使用项目 `.venv`，前端使用 `frontend/node_modules`。依赖升级以锁文件变化为准。首次管理员密码显示在后端日志窗口。
+
+- `.\HomeBuild-Log.cmd Menu` 打开控制菜单，`.\HomeBuild-Log.cmd Stop` 停止由项目启动的进程。
+- 已有环境可指定 `.\HomeBuild-Log.cmd -PythonPath "你的 Python 路径"`，或设置 `HOMEBUILD_PYTHON`。启动器检查该环境的依赖，如缺少依赖，用同一解释器执行 `python -m pip install -r backend/requirements.lock`。
+- 若默认镜像尚未同步所需版本，可设置 `HOMEBUILD_PIP_INDEX_URL` 或 `HOMEBUILD_NPM_REGISTRY` 后重试。端口占用提示出现时，先识别占用进程。
 
 手动启动后端：
 
@@ -82,6 +86,21 @@ $env:MIMO_API_KEY = "你的 MiMo Key"
 
 未配置任何 Key 时服务仍应正常启动，`auto` 模式使用本地规则。
 
+## QQ 周待办推送
+
+Ubuntu 上用独立 Compose 项目 `homebuild-qq` 管理推送，使用仓库中的 `deploy/compose.qq.yaml`。部署配置放在 `~/.local/share/homebuild-qq/push.env`，其中 `HOMEBUILD_QQ_IMAGE` 使用本次主应用镜像，`HOMEBUILD_QQ_DATABASE_DIR` 指向正式 SQLite 所在的绝对目录，`HOMEBUILD_QQ_CONFIG_GID` 对应凭据文件所在组。凭据位于 `~/.config/homebuild-qq/credentials.json`，也可通过 `HOMEBUILD_QQ_CREDENTIALS_FILE` 指定绝对路径。凭据目录 0700、文件 0640，由容器补充宿主 GID 读取。SQLite 目录和 QQ 凭据均以只读方式挂载，独立卷登记已尝试的时间档。配置文件包含 `appId`、`appSecret` 和 `recipient`。
+
+```sh
+qq_dir="$HOME/.local/share/homebuild-qq"
+# 从仓库根目录执行。
+docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml ps
+docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml logs --tail 20 weekly-todo-push
+```
+
+使用相同 Compose 参数执行 `run --rm --no-deps -T weekly-todo-push --check` 可检查配置、真实数据的读取权限和下次计划，仅输出数量，不发送消息。若恢复到 0025 之前的数据库，先停止该推送服务。
+
+Windows 可在 `backend` 目录用同一个项目解释器运行 `python -m app.weekly_todo_push --check --db <临时数据库> --config <含占位值的JSON>`。临时数据库需迁移到当前 head。
+
 ## Docker 部署
 
 部署形态为 Ubuntu 26.04、8G 笔记本上的单应用 Docker Compose；最近确认的运行状态、镜像和待验收事项只维护在 `memory/CURRENT.md`：
@@ -114,8 +133,7 @@ Windows 生成离线包：
 
 - 先核对目标提交、工作树和迁移差异，再选择数据恢复方案；过去某次未创建恢复点不代表以后默认跳过备份。
 - GitHub 先做有超时的连通性检查；直连失败才使用临时代理。代理也失败时，按 PITFALLS 的 Git bundle 条目处理。
-- 构建优先使用 DaoCloud 基础镜像、npmmirror 与清华 PyPI。最近部署使用一次性临时 Dockerfile；仓库 Dockerfile 尚未内置这些替换，不能直接把普通 `docker build` 当作国内源构建。
-- 临时 Dockerfile 应以本次仓库 Dockerfile 为基础，只替换镜像/包源；版本、构建阶段与应用内容保持一致。镜像标签取目标提交的短 SHA，并传入 `APP_VERSION`。具体替换命令需要核对本次 Dockerfile 后生成。
+- 构建优先使用 DaoCloud 基础镜像、npmmirror 和可提供锁定版本的国内 PyPI。使用 Dockerfile 的 `NODE_IMAGE`、`PYTHON_IMAGE`、`NPM_REGISTRY`、`PIP_INDEX_URL` 构建参数，基础镜像版本与 Dockerfile 保持一致。镜像标签取目标提交的 12 位短 SHA，并传入 `APP_VERSION`。
 - 镜像构建完成后再按已确认的恢复方案切换 Compose；验证容器目标标签、健康、数据库 revision、数据完整性及访问情况，结束时清理临时代理。
 - HTTPS 环境的手工源码更新：停写后从 `deploy` 目录把整个 `.local-data` 作为顶层目录归档（`tar -czf <备份路径> .local-data`），校验 SHA-256、归档可读性及首项为 `.local-data/`；更新 `.env` 镜像标签，用 `docker compose --profile https --env-file .env up --detach --no-build --no-deps app` 切换，比较前后数据库完整性和数量，再验证 443。验收后让 `.last-upgrade` 配对直接上一版镜像和本次升级前归档，保留 CA 卷。真正使用 `sudo sh ./rollback.sh` 前还需确认当前数据备份；本轮仅验证脚本语法与恢复点结构，未演练破坏性恢复。
 - 若本次含 Alembic 迁移，数据计数比较不得包含 `alembic_version`：应单独断言新 revision 等于目标值，再比较业务表和附件。新 revision 已写入后，旧镜像通常无法启动；不能把“自动切回旧镜像”当作迁移失败的恢复方案，应先从本次 `.local-data` 归档恢复数据，再使用兼容镜像。
@@ -162,7 +180,7 @@ sudo sh ./verify.sh
 
 ## 迁移规则
 
-- 代码迁移head为 `0023_add_ledger_refund_links`，接在 `0022_add_due_date_and_record_version` 后；退款外键仅建立能力，历史关联留空。0023空库安装、旧库升级与降级再升级已在临时数据库验证，不据此认为真实库已升级；实际部署revision先核对CURRENT与数据库。
+- 源码迁移 head 以 `alembic heads` 为准。0025 接在 0024 之后，为周待办记录实际完成时间，历史已完成但无法确认时间的记录留空。实际部署 revision 先核对 CURRENT 与数据库。
 - 正式记录编辑要求读取版本，含本轮改动的前后端必须配套更新。旧客户端缺少版本会拒绝保存；上线后刷新页面并重新打开编辑，先保留未保存草稿。
 - 后端 pytest 默认共用 `tests/.tmp`，多Agent任务串行执行；并行时显式使用不同工作区临时目录。
 

@@ -4,6 +4,7 @@
 .local-artifacts
 .local-data
 .npm-cache
+.venv
 .ruff_cache
 .vscode
 .idea

@@ -31,7 +31,7 @@ def test_migrations_upgrade_temporary_database_to_head(
     finally:
         engine.dispose()
 
-    assert revision == "0024_add_weekly_todos"
+    assert revision == "0025_weekly_todo_completed_at"
 
     engine = create_engine(url)
     try:
@@ -60,6 +60,33 @@ def test_migrations_upgrade_temporary_database_to_head(
     assert {"pitfalls", "pitfall_resolutions"} <= tables
     assert {"research_entries", "research_conclusions"} <= tables
     assert "weekly_todos" in tables
+
+
+def test_weekly_todo_completion_migration_preserves_existing_records(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    url = database_url(tmp_path / "weekly-migration.sqlite3")
+    monkeypatch.setenv("HOMEBUILD_DATABASE_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "0024_add_weekly_todos")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO weekly_todos (id, date, text, done, version, created_at) "
+                "VALUES ('known-done', '2026-12-21', '原有待办', 1, 3, CURRENT_TIMESTAMP)"
+            ))
+        for _ in range(2):
+            command.upgrade(config, "head")
+            with engine.connect() as connection:
+                row = connection.execute(text(
+                    "SELECT date, text, done, version, completed_at FROM weekly_todos "
+                    "WHERE id='known-done'"
+                )).one()
+                assert row == ("2026-12-21", "原有待办", 1, 3, None)
+            command.downgrade(config, "0024_add_weekly_todos")
+    finally:
+        engine.dispose()
 
 
 def test_refund_link_migration_preserves_legacy_ledger_and_round_trips(
