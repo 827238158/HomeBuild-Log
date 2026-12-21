@@ -41,7 +41,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
         --build-arg "NODE_IMAGE=${mirror}node:24.17.0-alpine3.23" \
         --build-arg "PYTHON_IMAGE=${mirror}python:3.13.14-slim-bookworm" \
         --build-arg "NPM_REGISTRY=${HOMEBUILD_NPM_REGISTRY:-https://registry.npmmirror.com}" \
-        --build-arg "PIP_INDEX_URL=${HOMEBUILD_PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}" \
+        --build-arg "PIP_INDEX_URL=${HOMEBUILD_PIP_INDEX_URL:-https://repo.huaweicloud.com/repository/pypi/simple/}" \
         --build-arg "APP_VERSION=$revision" --tag "$image" ..
 fi
 

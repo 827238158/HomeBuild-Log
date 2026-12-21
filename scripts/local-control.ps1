@@ -7,6 +7,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 
 $script:ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $script:BackendDirectory = Join-Path $script:ProjectRoot "backend"
@@ -164,7 +166,7 @@ function Initialize-Dependencies {
         -not (Test-Path -LiteralPath (Join-Path $script:FrontendDirectory "node_modules\.bin\vite.cmd"))
 
     if ($PythonPath) {
-        & $python -c "import alembic, fastapi, fastapi_cli, httpx, jwt, sqlalchemy, uvicorn; from zoneinfo import ZoneInfo; ZoneInfo('Asia/Shanghai')"
+        & $python -c "import alembic, fastapi, httpx, jwt, sqlalchemy, uvicorn; from zoneinfo import ZoneInfo; ZoneInfo('Asia/Shanghai')"
         if ($LASTEXITCODE -ne 0) {
             throw "指定的 Python 环境缺少依赖。请用该解释器执行 python -m pip install -r backend/requirements.lock。"
         }
@@ -180,7 +182,7 @@ function Initialize-Dependencies {
             if ($LASTEXITCODE -ne 0) { throw "创建项目 .venv 失败。" }
         }
         $python = $script:LocalPython
-        $pipIndex = if ($env:HOMEBUILD_PIP_INDEX_URL) { $env:HOMEBUILD_PIP_INDEX_URL } else { "https://mirrors.aliyun.com/pypi/simple/" }
+        $pipIndex = if ($env:HOMEBUILD_PIP_INDEX_URL) { $env:HOMEBUILD_PIP_INDEX_URL } else { "https://repo.huaweicloud.com/repository/pypi/simple/" }
         & $python -m pip install --index-url $pipIndex -r $backendLock
         if ($LASTEXITCODE -ne 0) { throw "后端依赖安装失败。可设置 HOMEBUILD_PIP_INDEX_URL 后重试。" }
         Set-Content -LiteralPath $backendStamp -Value $backendHash -Encoding ASCII
@@ -292,7 +294,7 @@ function Start-HomeBuildLog {
     $backendProcess = Start-LogWindow `
         -Title "HomeBuild Log - 后端" `
         -WorkingDirectory $script:BackendDirectory `
-        -Command "& '$escapedPython' -m fastapi dev app/main.py --host 127.0.0.1 --port 8000"
+        -Command "& '$escapedPython' -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000"
 
     try {
         $frontendProcess = Start-LogWindow `
