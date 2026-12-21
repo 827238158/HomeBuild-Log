@@ -4,6 +4,10 @@
 
 | 日期 | 事项 | 摘要 |
 | --- | --- | --- |
+| 2026-12-21 | QQ 群推送改为每天两次 | 取消北京时间 13:00，保留 09:30 和 19:30，推送镜像 `homebuild-log:qq-group-40f4e10efcdc`。线上配置核对及 5 项定向测试通过。 |
+| 2026-12-21 | 调整 QQ 群推送时间 | 改为北京时间 09:30、13:00、19:30，推送镜像 `homebuild-log:qq-group-a9ba49afbb23`。上线后手动提交一条真实清单，QQ 已受理。 |
+| 2026-12-21 | QQ 周待办切换为群发 | 群主启用主动发言后模拟清单实收。独立推送容器换为 `homebuild-log:qq-group-b09ce5896324`，只发已确认目标群，原四档时间保持。 |
+| 2026-12-21 | 快速启动、QQ 推送与装修档案同版发布 | Windows、GitHub 与 Ubuntu 对齐 `6a8fa822b89a`。应用及推送共用源码镜像，沿用 HTTPS、只读挂载和推送状态卷。停写归档 `deploy/.deployment-backups/local-data-pre-source-20261221T134858Z.tar.gz` 通过 SHA-256 和归档比对，`.last-upgrade` 配对上一镜像 `homebuild-log:5de94884d1a4`。SQLite 保持 0025，完整性、外键、业务表计数及附件清单一致。 |
 | 2026-12-21 | Ubuntu 启用 QQ 周待办推送 | 指定窗口为北京时间 09:30、12:50、17:00、21:00。基于线上 44435f90 镜像离线部署 `homebuild-log:44435f90-qq25-bd8e58a832e0`。迁移至 0025，业务表计数一致，HTTPS 健康，推送独立只读。恢复点为 `deploy/.deployment-backups/local-data-pre-qq25-20261221T111231Z.tar.gz`，已校验归档与 SHA-256。 |
 | 2026-12-21 | 文本 AI 主备切换 | 本机与 Ubuntu 运行配置调整为 DeepSeek 主用、MiMo 备用，已复核顺序。语音仍用 MiMo。 |
 | 2026-11-09 | Ubuntu 正式库批量建立主题 | 按正式记录超过 15 条建立 4 个进行中主题，增加 100 条正式记录关联和 3 条踩坑关联，覆盖 99 条正式记录与 3 条踩坑。复用服务端主题关联、版本和审计逻辑在单一事务提交，提交后详情及 SQLite 完整性校验通过。写入前在线备份位于应用容器持久化路径 `/app/.local-data/backups/pre-topic-batch-5p279ymw.sqlite3`，SHA-256 为 `1bbe6ba8ee4acb4cc9b3d0568d00257b3cca791dc489e62a9c251bd4fe6e5c63`。 |

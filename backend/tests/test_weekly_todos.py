@@ -19,7 +19,9 @@ def test_weekly_todos_edit_move_and_conflict():
     assert client.get(week).json() == [row, last]
     route = f"{URL}/{row['id']}"
     completed = client.patch(route, json={"version": 1, "done": True}).json()
-    assert completed == {**row, "version": 2, "done": True}
+    recorded = completed["completed_at"]
+    assert completed == {**row, "version": 2, "done": True, "completed_at": recorded}
+    assert datetime.fromisoformat(recorded).tzinfo is not None
     assert client.patch(route, json={"version": 1, "done": False}).status_code == 409
     assert client.delete(f"{route}?version=1").status_code == 409
     edit = {"version": 2, "done": False, "text": "约木工", "date": "2027-01-04"}
@@ -77,5 +79,21 @@ def test_legacy_done_todo_does_not_gain_an_invented_completion_timestamp():
         db.get(WeeklyTodo, row["id"]).done = True
     response = client.patch(f"{URL}/{row['id']}", json={"version": 1, "done": True})
     assert response.status_code == 200
+    assert response.json()["completed_at"] is None
     with Session(client.app.state.engine) as db:
         assert db.get(WeeklyTodo, row["id"]).completed_at is None
+
+    route = f"{URL}/{row['id']}"
+    correction = {"version": 2, "completed_date": "2026-12-20"}
+    response = client.patch(route, json=correction)
+    assert response.status_code == 200
+    corrected = response.json()
+    assert corrected["done"] and corrected["date"] == row["date"]
+    timestamp = datetime.fromisoformat(corrected["completed_at"])
+    assert timestamp == datetime(2026, 12, 19, 16, tzinfo=UTC)
+    assert client.get(f"{URL}?start=2026-12-21").json() == [corrected]
+    assert client.patch(route, json=correction).status_code == 409
+    future = {"version": 3, "completed_date": "9999-12-31"}
+    assert client.patch(route, json=future).status_code == 422
+    assert client.patch(route, json={"version": 3, "done": False}).json()["completed_at"] is None
+    assert client.patch(route, json={**correction, "version": 4}).status_code == 422

@@ -7,12 +7,13 @@ from app import weekly_todo_push as push
 
 def test_beijing_slots_wrap_to_next_day():
     date = dt.date(2026, 12, 21)
-    morning, noon, evening, night = [
+    morning, night = [
         dt.datetime.combine(date, slot, push.BEIJING) for slot in push.SEND_TIMES
     ]
-    assert (morning.hour, morning.minute, noon.hour, noon.minute) == (9, 30, 12, 50)
-    assert (evening.hour, evening.minute, night.hour, night.minute) == (17, 0, 21, 0)
-    assert push.next_slot(noon.astimezone(dt.UTC)) == evening
+    assert (morning.hour, morning.minute) == (9, 30)
+    assert (night.hour, night.minute) == (19, 30)
+    noon = dt.datetime.combine(date, dt.time(13), push.BEIJING)
+    assert push.next_slot(noon.astimezone(dt.UTC)) == night
     assert push.next_slot(night) == morning + dt.timedelta(days=1)
 
 
@@ -47,6 +48,12 @@ def test_pages_are_bounded_and_preserve_each_item():
     assert all(len(page.encode()) <= push.MAX_BYTES for page in pages)
     assert sum(line.startswith("• ") for page in pages for line in page.splitlines()) == 11
     assert "未解决待办" in pages[0] and "本周已解决" in pages[-1]
+
+
+def test_heading_displays_beijing_week_range_across_new_year():
+    now = dt.datetime(2026, 12, 31, 11, 30, tzinfo=dt.UTC)
+    message, = push.render_pages([], [], now)
+    assert message.splitlines()[0] == "装修周待办 · 本周 12-28 至 01-03"
 
 
 def test_claim_once_and_send_without_reply_ids(tmp_path, monkeypatch):

@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from zoneinfo import ZoneInfo
 
 BEIJING = ZoneInfo("Asia/Shanghai")
-SEND_TIMES = (dt.time(9, 30), dt.time(12, 50), dt.time(17, 0), dt.time(21, 0))
+SEND_TIMES = (dt.time(9, 30), dt.time(19, 30))
 QQ_API = "https://api.bot.qq.com"
 MAX_BYTES = 1900
 LOG = logging.getLogger("weekly-todo-push")
@@ -64,7 +64,10 @@ def read_lists(database: Path, now: dt.datetime) -> tuple[list[str], list[str]]:
 
 
 def render_pages(pending: list[str], completed: list[str], now: dt.datetime) -> list[str]:
-    header = f"装修周待办 · {now.astimezone(BEIJING):%m-%d %H:%M}"
+    today = now.astimezone(BEIJING).date()
+    monday = today - dt.timedelta(days=today.weekday())
+    sunday = monday + dt.timedelta(days=6)
+    header = f"装修周待办 · 本周 {monday:%m-%d} 至 {sunday:%m-%d}"
     # 预留页码与章节标题，每条事项独占一行。
     page_budget = MAX_BYTES - len(header.encode()) - 40
     pages: list[str] = []
@@ -118,6 +121,10 @@ def post(path: str, payload: dict, stage: str, headers: dict | None = None) -> d
 
 
 def send(pages: list[str], config: dict) -> None:
+    recipient_kind = config.get("recipientKind", "private")
+    if recipient_kind not in {"private", "group"}:
+        raise ValueError("无效的 QQ 收件类型")
+    endpoint = "groups" if recipient_kind == "group" else "users"
     app_id = config["appId"]
     auth = post(
         "/app/getAppAccessToken", {"appId": app_id, "clientSecret": config["appSecret"]}, "QQ 鉴权"
@@ -131,7 +138,7 @@ def send(pages: list[str], config: dict) -> None:
     headers = {"Authorization": f"QQBot {token}", "X-Union-Appid": app_id}
     for index, page in enumerate(pages, 1):
         # QQ 的主动私聊请求不携带入站消息标识。
-        result = post(f"/v2/users/{target}/messages", {"msg_type": 0, "content": page},
+        result = post(f"/v2/{endpoint}/{target}/messages", {"msg_type": 0, "content": page},
                       f"QQ 第 {index}/{len(pages)} 页", headers)
         if not result.get("id"):
             raise RuntimeError(f"QQ 第 {index}/{len(pages)} 页受理未确认")

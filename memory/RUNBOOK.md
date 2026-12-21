@@ -93,8 +93,8 @@ Ubuntu 上用独立 Compose 项目 `homebuild-qq` 管理推送，使用仓库中
 ```sh
 qq_dir="$HOME/.local/share/homebuild-qq"
 # 从仓库根目录执行。
-docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml ps
-docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml logs --tail 20 weekly-todo-push
+docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" ps
+docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" logs --tail 20 weekly-todo-push
 ```
 
 使用相同 Compose 参数执行 `run --rm --no-deps -T weekly-todo-push --check` 可检查配置、真实数据的读取权限和下次计划，仅输出数量，不发送消息。若恢复到 0025 之前的数据库，先停止该推送服务。

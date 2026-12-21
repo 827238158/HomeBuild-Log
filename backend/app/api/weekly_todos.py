@@ -1,5 +1,6 @@
 import datetime as dt
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -12,6 +13,7 @@ from app.models import WeeklyTodo
 
 router = APIRouter(prefix="/weekly-todos", tags=["weekly-todos"])
 TodoText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 class NewTodo(BaseModel):
@@ -24,6 +26,7 @@ class TodoRow(NewTodo):
     id: str
     done: bool
     version: int
+    completed_at: dt.datetime | None
 
 
 class Changes(BaseModel):
@@ -32,6 +35,7 @@ class Changes(BaseModel):
     date: dt.date | None = None
     text: TodoText | None = None
     done: bool | None = Field(default=None, strict=True)
+    completed_date: dt.date | None = None
 
 
 @router.get("")
@@ -66,24 +70,41 @@ def change_todo(request: Request, user: User, todo_id: str, body: Changes) -> To
     values = body.model_dump(exclude_unset=True, exclude={"version"})
     if not values or None in values.values():
         raise HTTPException(422, "请填写要修改的待办内容、日期或完成状态。")
+    completed_date = values.pop("completed_date", None)
+    done = values.get("done")
+    if completed_date is not None:
+        if completed_date == dt.date.min or completed_date > dt.datetime.now(BEIJING).date():
+            raise HTTPException(422, "请选择有效的完成日期，完成日期不能晚于今天。")
+        if done is False:
+            raise HTTPException(422, "未完成的待办不能设置完成日期。")
+        # 手动只选择日期，按北京时间当天零点保存，供周汇总归档。
+        values["completed_at"] = dt.datetime.combine(completed_date, dt.time.min, BEIJING)
     with _db(request) as db, db.begin():
-        if values.get("done") is True:
+        if done is True and completed_date is None:
             # 仅首次勾选记录完成时间，保留旧已完成事项的未知时间。
             completed_now = literal(dt.datetime.now(dt.UTC), type_=UTCDateTime())
             values["completed_at"] = case(
                 (WeeklyTodo.done.is_(False), completed_now),
                 else_=WeeklyTodo.completed_at,
             )
-        elif values.get("done") is False:
+        elif done is False:
             values["completed_at"] = None
         # 在同一条写入语句校验版本，避免多设备编辑互相覆盖。
+        statement = update(WeeklyTodo).where(
+            WeeklyTodo.id == todo_id, WeeklyTodo.version == body.version,
+        )
+        if completed_date is not None and done is not True:
+            statement = statement.where(WeeklyTodo.done.is_(True))
         row = db.scalar(
-            update(WeeklyTodo)
-            .where(WeeklyTodo.id == todo_id, WeeklyTodo.version == body.version)
+            statement
             .values(**values, version=WeeklyTodo.version + 1)
             .returning(WeeklyTodo)
         )
         if row is None:
+            if completed_date is not None:
+                current = db.get(WeeklyTodo, todo_id)
+                if current is not None and current.version == body.version and not current.done:
+                    raise HTTPException(422, "未完成的待办不能设置完成日期。")
             _failed_write(db, todo_id)
         return TodoRow.model_validate(row, from_attributes=True)
 

@@ -4,7 +4,7 @@ import { confirmNavigation } from './navigationGuard'
 import WeeklyTodos from './WeeklyTodos'
 
 const fetchWeek = vi.fn()
-const row = { id: 'a', date: '2027-01-01', text: '问木工到货时间', done: false, version: 1 }
+const row = { id: 'a', date: '2027-01-01', text: '问木工到货时间', done: false, version: 1, completed_at: null }
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 
@@ -21,7 +21,7 @@ afterEach(() => {
 
 it('按北京日期跨年，从周一加载，输入一句话即可添加、完成和撤销', async () => {
   fetchWeek.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json(row))
-    .mockResolvedValueOnce(Response.json({ ...row, done: true, version: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...row, done: true, version: 2, completed_at: '2026-12-31T16:01:00Z' }))
     .mockResolvedValueOnce(Response.json({ ...row, version: 3 }))
   render(<WeeklyTodos />)
   await screen.findByText('这天还没有待办')
@@ -34,10 +34,29 @@ it('按北京日期跨年，从周一加载，输入一句话即可添加、完�
   expect(screen.getByLabelText('新增待办')).toHaveProperty('value', '')
   fireEvent.click(checkbox)
   await waitFor(() => expect(checkbox).toHaveProperty('checked', true))
+  expect(screen.getByText('完成于 2027-01-01')).toBeTruthy()
   fireEvent.click(checkbox)
   await waitFor(() => expect(checkbox).toHaveProperty('checked', false))
   expect(JSON.parse(fetchWeek.mock.calls[2][1].body)).toEqual({ version: 1, done: true })
   expect(JSON.parse(fetchWeek.mock.calls[3][1].body)).toEqual({ version: 2, done: false })
+})
+
+it('在所选行下方编辑历史完成日期，保留计划日期和完成状态', async () => {
+  const legacy = { ...row, id: 'legacy', text: '已验收', done: true }
+  fetchWeek.mockResolvedValueOnce(Response.json([row, legacy]))
+    .mockResolvedValueOnce(Response.json({ ...legacy, version: 2, completed_at: '2026-12-30T16:00:00Z' }))
+  render(<WeeklyTodos />)
+  await screen.findByText('完成日期未记录')
+  click('编辑 已验收')
+  const field = screen.getByLabelText('完成日期')
+  expect(field.closest('li')).toBe(screen.getByText(legacy.text).closest('li'))
+  expect(field.closest('form')?.previousElementSibling).toContain(screen.getByText(legacy.text))
+  change('完成日期', '2026-12-31')
+  click('保存')
+  await screen.findByText('完成于 2026-12-31')
+  expect(JSON.parse(fetchWeek.mock.calls[1][1].body)).toEqual({
+    version: 1, date: legacy.date, text: legacy.text, completed_date: '2026-12-31',
+  })
 })
 
 it('改天跟随新日期，删除需要确认，保留正在新增的草稿', async () => {
