@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -21,20 +21,29 @@ class QQConnect(connect):
         return exc
 
 
-def target_from_event(packet: dict, kind: str, code: str) -> str | None:
+def _message(packet: dict, kind: str) -> tuple[str, str] | None:
+    if kind not in {"private", "group"}:
+        return None
     expected = "GROUP_AT_MESSAGE_CREATE" if kind == "group" else "C2C_MESSAGE_CREATE"
     data = packet.get("d")
     if packet.get("op") != 0 or packet.get("t") != expected or not isinstance(data, dict):
         return None
     content = data.get("content")
-    if not isinstance(content, str) or content.strip().upper() != code:
+    if not isinstance(content, str):
         return None
     author = data.get("author")
     recipient = data.get("group_openid") if kind == "group" else (
         author.get("user_openid") if isinstance(author, dict) else None
     )
     if isinstance(recipient, str) and 0 < len(recipient) <= 256 and recipient.strip() == recipient:
-        return recipient
+        return recipient, content.strip()
+    return None
+
+
+def target_from_event(packet: dict, kind: str, code: str) -> str | None:
+    message = _message(packet, kind)
+    if message and message[1].upper() == code:
+        return message[0]
     return None
 
 
@@ -66,6 +75,49 @@ async def receive_target(
     app_id: str, app_secret: str, kind: str, code: str, timeout: float,
     *, on_ready: Callable[[], None],
 ) -> str | None:
+    async def match(event: dict) -> str | None:
+        return target_from_event(event, kind, code)
+
+    return await _listen(app_id, app_secret, match, timeout, on_ready)
+
+
+async def listen_commands(
+    app_id: str, app_secret: str, kind: str, recipient: str,
+    on_message: Callable[[str, str], Awaitable[None]],
+) -> None:
+    # 回复可能涉及多次网络请求，让网关继续处理心跳，限制积压的指令数。
+    messages: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=32)
+
+    async def dispatch(event: dict) -> None:
+        message = _message(event, kind)
+        if message is None or message[0] != recipient:
+            return
+        msg_id = event["d"].get("id")
+        if isinstance(msg_id, str) and msg_id.strip() and message[1].startswith("/"):
+            if not messages.full():
+                messages.put_nowait((message[1], msg_id))
+
+    async def process() -> None:
+        while True:
+            text, msg_id = await messages.get()
+            await on_message(text, msg_id)
+
+    gateway = asyncio.create_task(_listen(app_id, app_secret, dispatch, None, None))
+    worker = asyncio.create_task(process())
+    try:
+        done, _ = await asyncio.wait((gateway, worker), return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        gateway.cancel()
+        worker.cancel()
+        await asyncio.gather(gateway, worker, return_exceptions=True)
+
+
+async def _listen(
+    app_id: str, app_secret: str, handle: Callable[[dict], Awaitable[str | None]],
+    timeout: float | None, on_ready: Callable[[], None] | None,
+) -> str | None:
     try:
         async with asyncio.timeout(timeout):
             headers = await asyncio.to_thread(access_headers, app_id, app_secret)
@@ -88,7 +140,10 @@ async def receive_target(
                 sequence = None
                 awaiting_ack = False
                 ready = False
+                ready_deadline = loop.time() + 15
                 while True:
+                    if not ready and loop.time() >= ready_deadline:
+                        raise RuntimeError("QQ 事件网关登录超时。")
                     if loop.time() >= heartbeat:
                         if awaiting_ack:
                             raise RuntimeError("QQ 事件连接已中断，请重新绑定。")
@@ -96,8 +151,9 @@ async def receive_target(
                         awaiting_ack = True
                         heartbeat = loop.time() + interval / 1000
                     try:
+                        deadline = heartbeat if ready else min(heartbeat, ready_deadline)
                         event = _packet(await asyncio.wait_for(
-                            socket.recv(), timeout=max(0.001, heartbeat - loop.time())
+                            socket.recv(), timeout=max(0.001, deadline - loop.time())
                         ))
                     except TimeoutError:
                         continue
@@ -111,8 +167,9 @@ async def receive_target(
                         raise RuntimeError("QQ 关闭了事件会话，请检查权限或重新绑定。")
                     if not ready and event.get("op") == 0 and event.get("t") == "READY":
                         ready = True
-                        on_ready()
-                    if ready and (recipient := target_from_event(event, kind, code)):
+                        if on_ready:
+                            on_ready()
+                    if ready and (recipient := await handle(event)):
                         return recipient
     except ConnectionClosed as exc:
         close_code = exc.rcvd.code if exc.rcvd else None
@@ -122,6 +179,8 @@ async def receive_target(
             raise RuntimeError("该 Bot 仅允许在 QQ 沙箱使用，请检查开放平台配置。") from None
         raise RuntimeError("QQ 事件连接已断开，请重新绑定。") from None
     except TimeoutError:
+        if timeout is None:
+            raise RuntimeError("QQ 事件连接超时。") from None
         return None
     except (httpx.HTTPError, WebSocketException, ValueError, OSError):
         raise RuntimeError("无法连接 QQ 事件网关，请检查网络及 Bot 权限后重试。") from None

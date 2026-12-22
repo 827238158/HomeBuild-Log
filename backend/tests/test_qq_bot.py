@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import sqlite3
 import time
 
 from fastapi.testclient import TestClient
 
-from app import qq_bot_gateway, qq_bot_migrate
+from app import qq_bot_commands, qq_bot_gateway, qq_bot_migrate
 from app.api import qq_bot
 from app.core.config import CONFIG_FILE_NAME, SecretsConfig, _hash_password
 from app.core.paths import build_storage_paths
@@ -45,11 +46,19 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
         sent.append((pages, config))
 
     monkeypatch.setattr(qq_bot, "send_messages", send)
+    listening = []
+
+    async def listen(*args):
+        listening.append(args[3])
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(qq_bot_commands, "listen_commands", listen)
 
     with TestClient(create_app(storage_paths=paths, secrets=secrets)) as client:
         assert client.get(PREFIX).status_code == 401
         # 覆盖正常启动及鉴权，而不是绕过中间件直接调用配置路由。
         _login(client, password)
+        assert client.put(PREFIX + "/commands", json={"enabled": True}).status_code == 409
         assert client.put(PREFIX + "/weekly-todo", json={"enabled": True}).status_code == 409
         credentials = {"app_id": "1001", "app_secret": "test-secret"}
         assert "test-secret" not in client.put(PREFIX + "/credentials", json=credentials).text
@@ -77,14 +86,66 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
                                                              "group", "GROUP123LAST01"))]
         switched = client.put(PREFIX + "/weekly-todo", json={"enabled": True}).json()
         assert switched["weekly_todo_enabled"] and switched["next_push_at"]
+        assert not switched["commands_enabled"]
+        assert client.put(PREFIX + "/commands", json={"enabled": True}).json()["commands_enabled"]
 
     with TestClient(create_app(storage_paths=paths, secrets=secrets)) as client:
         _login(client, password)
         assert client.get(PREFIX).json()["weekly_todo_enabled"]
+        assert client.get(PREFIX).json()["commands_enabled"]
+        assert listening == ["GROUP123LAST01"] * 2
+        disabled = client.put(PREFIX + "/commands", json={"enabled": False}).json()
+        assert disabled["weekly_todo_enabled"] and not disabled["commands_enabled"]
         changed = client.put(PREFIX + "/credentials", json={
             "app_id": "1002", "app_secret": "another-secret",
         }).json()
         assert not changed["weekly_todo_enabled"] and changed["recipient_kind"] is None
+
+
+def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
+    store = BotStore(tmp_path / STATE_FILENAME)
+    with sqlite3.connect(store.path) as db:
+        db.execute("CREATE TABLE bot(id PRIMARY KEY, app_id, app_secret, recipient_kind, "
+                   "recipient, enabled)")
+        db.execute("INSERT INTO bot VALUES(1, '1001', 'secret', 'private', 'user', 1)")
+    store.initialize()
+    assert store.read().enabled and not store.read().commands_enabled
+    store.set_enabled(True, commands=True)
+    store.set_enabled(False)
+    database = tmp_path / "todos.db"
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE weekly_todos(id, date, text, done, completed_at, created_at)")
+        db.execute("INSERT INTO weekly_todos VALUES(1,'2026-01-01','量尺寸',0,NULL,1)")
+    replies = []
+
+    async def listen(app_id, secret, kind, recipient, handle):
+        await handle("/待办详情", "other")
+        await handle("/待办", "one")
+        await handle("/待办", "one")
+        await handle("/扩展", "two")
+        store.set_enabled(False, commands=True)
+        await handle("/待办", "three")
+
+    monkeypatch.setitem(qq_bot_commands.COMMANDS, "/扩展", lambda db, now: ["扩展回复"])
+    monkeypatch.setattr(qq_bot_commands, "listen_commands", listen)
+    monkeypatch.setattr(qq_bot_commands, "send_reply", lambda *args: replies.append(args))
+
+    async def exercise():
+        listener = qq_bot_commands.CommandListener(store, database)
+        listener.refresh()
+        async with asyncio.timeout(5):
+            while store.read().commands_enabled:
+                await asyncio.sleep(0.01)
+        listener.stop()
+        await asyncio.gather(listener.task, return_exceptions=True)
+
+    asyncio.run(exercise())
+    assert len(replies) == 2
+    assert "量尺寸" in replies[0][0][0] and "本周已解决" not in replies[0][0][0]
+    assert replies[0][-3:] == ("private", "user", "one")
+    assert replies[1][0] == ["扩展回复"]
+    store.set_enabled(True)
+    assert store.claim_weekly(dt.datetime.now(BEIJING))
 
 
 def test_import_and_restart_cannot_repeat_the_same_slot(tmp_path):

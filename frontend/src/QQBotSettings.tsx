@@ -11,6 +11,7 @@ type Settings = {
   recipient_kind: TargetKind | null
   recipient_hint: string | null
   weekly_todo_enabled: boolean
+  commands_enabled: boolean
   next_push_at: string | null
 }
 type Binding = {
@@ -22,7 +23,7 @@ type Binding = {
   recipient_hint: string | null
   detail: string | null
 }
-type Section = 'credentials' | 'binding' | 'weekly'
+type Section = 'credentials' | 'binding' | 'weekly' | 'commands'
 
 const endpoint = '/qq-bot'
 const targetLabel: Record<TargetKind, string> = { group: 'QQ群', private: 'QQ 私聊' }
@@ -193,7 +194,7 @@ export function QQBotSettings() {
               placeholder={needsSecret ? undefined : '已保存，填写后可替换'}
               autoComplete="new-password" required={needsSecret} maxLength={512} disabled={busy !== null} /></label>
           </div>
-          {bound && appId.trim() !== settings.app_id && <p className="qq-bot-muted">更换 App ID 后需要重新绑定，周待办推送会关闭。</p>}
+          {bound && appId.trim() !== settings.app_id && <p className="qq-bot-muted">更换 App ID 后需要重新绑定，周待办推送和 QQ 指令都会关闭。</p>}
           <button type="submit" className="primary-button" disabled={busy !== null || !dirty}>
             {busy === 'credentials' ? '正在保存…' : '保存凭据'}
           </button>
@@ -264,6 +265,30 @@ export function QQBotSettings() {
         {settings.next_push_at && <p className="qq-bot-muted">下次推送 {formatBeijingDateTime(settings.next_push_at)}</p>}
         {!bound && <p className="qq-bot-muted">绑定接收目标后即可开启。</p>}
         {feedback('weekly')}
+      </section>
+
+      <section aria-labelledby="qq-bot-commands">
+        <h3 id="qq-bot-commands">QQ 指令</h3>
+        <p className="qq-bot-muted">
+          {settings.recipient_kind === 'group'
+            ? '开启后，已绑定群里的成员都可以 @Bot 发送 /待办，Bot 会在群里回复当前待办。'
+            : settings.recipient_kind === 'private'
+              ? '开启后，在已绑定的私聊里发送 /待办，即可查看当前待办。'
+              : '请先绑定接收目标。私聊发送 /待办，群聊需先 @Bot 再发送 /待办。'}
+        </p>
+        <label className="qq-bot-toggle">
+          <input type="checkbox" role="switch" checked={settings.commands_enabled}
+            disabled={busy !== null || !bound || dirty || activeBinding} onChange={event => {
+              const enabled = event.target.checked
+              void run('commands', async () => {
+                setSettings(await change<Settings>('/commands', 'PUT', { enabled }))
+                return enabled ? 'QQ 指令已开启。' : 'QQ 指令已关闭。'
+              })
+            }} />
+          <span>开启 QQ 指令</span>
+        </label>
+        <p className="qq-bot-muted">关闭指令后，周待办仍按原设置推送。</p>
+        {feedback('commands')}
       </section>
     </div>}
   </section>

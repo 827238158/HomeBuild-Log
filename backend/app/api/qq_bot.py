@@ -15,6 +15,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.qq_bot_client import send_messages
+from app.qq_bot_commands import CommandListener
 from app.qq_bot_gateway import receive_target
 from app.qq_bot_store import BotConfig, BotStore, valid_app_id
 from app.weekly_todo_push import BEIJING, next_slot, read_lists, render_pages
@@ -51,7 +52,7 @@ class Target(BaseModel):
     kind: TargetKind
 
 
-class WeeklyTodoSwitch(BaseModel):
+class FeatureSwitch(BaseModel):
     enabled: bool = Field(strict=True)
 
 
@@ -88,6 +89,7 @@ class BotService:
     def __init__(self, store: BotStore, database: Path) -> None:
         self.store = store
         self.database = database
+        self.commands = CommandListener(store, database)
         self.binding: Binding | None = None
         self.task: asyncio.Task | None = None
 
@@ -100,6 +102,7 @@ class BotService:
             "recipient_kind": config.recipient_kind if config else None,
             "recipient_hint": recipient_hint(config.recipient) if config else None,
             "weekly_todo_enabled": enabled,
+            "commands_enabled": bool(config and config.commands_enabled),
             "next_push_at": next_slot(dt.datetime.now(BEIJING)).isoformat() if enabled else None,
         }
 
@@ -113,6 +116,7 @@ class BotService:
         if config is None:
             raise HTTPException(409, "请先保存 Bot 凭据。")
         self.cancel_binding()
+        self.commands.stop()
         alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
         binding = Binding(
             secrets.token_urlsafe(16), "".join(secrets.choice(alphabet) for _ in range(8)), kind,
@@ -135,6 +139,10 @@ class BotService:
         except RuntimeError as exc:
             binding.status, binding.detail = "failed", str(exc)
             return
+        finally:
+            # 绑定临时占用网关，退出时恢复原目标的指令监听。
+            if self.binding is binding:
+                self.commands.refresh()
         if target is None or dt.datetime.now(dt.UTC) >= binding.expires_at:
             binding.status = "expired"
         else:
@@ -201,16 +209,29 @@ async def save_credentials(request: Request, body: Credentials):
         raise HTTPException(422, str(exc)) from None
     if updated != previous:
         service.cancel_binding()
+        service.commands.refresh()
     return service.status()
 
 
 @router.put("/weekly-todo")
-async def update_weekly_todo(request: Request, body: WeeklyTodoSwitch):
+async def update_weekly_todo(request: Request, body: FeatureSwitch):
     service = _service(request)
     try:
         service.store.set_enabled(body.enabled)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
+    return service.status()
+
+
+@router.put("/commands")
+async def update_commands(request: Request, body: FeatureSwitch):
+    service = _service(request)
+    try:
+        service.store.set_enabled(body.enabled, commands=True)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not service.task or service.task.done():
+        service.commands.refresh()
     return service.status()
 
 
@@ -235,6 +256,7 @@ async def confirm_binding(request: Request, binding_id: str):
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     service.cancel_binding()
+    service.commands.refresh()
     return service.status()
 
 
@@ -243,6 +265,7 @@ async def cancel_binding(request: Request, binding_id: str):
     service = _service(request)
     service.get_binding(binding_id)
     service.cancel_binding()
+    service.commands.refresh()
     return Response(status_code=204)
 
 

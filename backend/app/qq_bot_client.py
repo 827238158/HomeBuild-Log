@@ -50,6 +50,7 @@ def access_headers(app_id: str, app_secret: str, *, request=post) -> dict[str, s
 
 def send_messages(
     pages: list[str], app_id: str, app_secret: str, kind: str, recipient: str, *, request=post,
+    reply_to: str | None = None,
 ) -> None:
     if kind not in {"private", "group"}:
         raise ValueError("无效的 QQ 接收类型。")
@@ -57,10 +58,21 @@ def send_messages(
     target = quote(recipient, safe="")
     headers = access_headers(app_id, app_secret, request=request)
     for index, page in enumerate(pages, 1):
-        # 主动消息独立发送，不借用绑定事件或入站消息的标识。
+        payload = {"msg_type": 0, "content": page}
+        if reply_to is not None:
+            payload.update(msg_id=reply_to, msg_seq=index)
         stage = f"QQ 第 {index}/{len(pages)} 页"
         result = request(
-            f"/v2/{endpoint}/{target}/messages", {"msg_type": 0, "content": page}, stage, headers
+            f"/v2/{endpoint}/{target}/messages", payload, stage, headers
         )
         if not result.get("id"):
             raise RuntimeError(f"{stage}受理未确认")
+
+
+def send_reply(
+    pages: list[str], app_id: str, app_secret: str, kind: str, recipient: str,
+    msg_id: str, *, request=post,
+) -> None:
+    if not msg_id.strip():
+        raise ValueError("QQ 回复需要原消息标识。")
+    send_messages(pages, app_id, app_secret, kind, recipient, request=request, reply_to=msg_id)

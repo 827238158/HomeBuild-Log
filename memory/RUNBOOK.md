@@ -85,7 +85,9 @@ $env:MIMO_API_KEY = "你的 MiMo Key"
 
 ## QQ 周待办推送
 
-### 新部署
+使用「维护 → QQ Bot」配置私聊、群聊或开发新通知时，见 [QQ Bot 使用与开发指南](../docs/qq-bot.md)。以下命令用于维护旧版独立 Compose 推送服务。升级已有旧服务时，按[接续旧 Ubuntu 推送](../docs/qq-bot.md#接续旧-ubuntu-推送)操作。
+
+### 旧版独立推送配置
 
 1. 先启动 Ubuntu 主应用，确认本机已有包含推送模块的主应用镜像，业务数据库已迁移到 `0025` 或更新版本。
 2. 准备 `~/.config/homebuild-qq/credentials.json`，填写 `appId`、`appSecret`、`recipient`。群发填写目标群标识并设置 `"recipientKind": "group"`，由群主开启主动发言。凭据目录和文件权限分别设为 `0700` 和 `0640`。

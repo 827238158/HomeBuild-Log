@@ -18,6 +18,7 @@ class BotConfig:
     recipient_kind: str | None = None
     recipient: str | None = None
     enabled: bool = False
+    commands_enabled: bool = False
 
 
 def valid_app_id(value: str) -> bool:
@@ -39,6 +40,9 @@ class BotStore:
                 "app_secret TEXT NOT NULL, recipient_kind TEXT, recipient TEXT, "
                 "enabled INTEGER NOT NULL DEFAULT 0)"
             )
+            # 旧版配置原地补列，升级后默认关闭监听。
+            if "commands_enabled" not in {row[1] for row in db.execute("PRAGMA table_info(bot)")}:
+                db.execute("ALTER TABLE bot ADD COLUMN commands_enabled INTEGER NOT NULL DEFAULT 0")
             db.execute("CREATE TABLE IF NOT EXISTS attempts (slot TEXT PRIMARY KEY)")
 
     @contextmanager
@@ -51,9 +55,10 @@ class BotStore:
     @staticmethod
     def _read(db: sqlite3.Connection) -> BotConfig | None:
         row = db.execute(
-            "SELECT app_id, app_secret, recipient_kind, recipient, enabled FROM bot WHERE id = 1"
+            "SELECT app_id, app_secret, recipient_kind, recipient, enabled, commands_enabled "
+            "FROM bot WHERE id = 1"
         ).fetchone()
-        return BotConfig(*row[:4], bool(row[4])) if row else None
+        return BotConfig(*row[:4], bool(row[4]), bool(row[5])) if row else None
 
     def read(self) -> BotConfig | None:
         with self._transaction(write=False) as db:
@@ -86,12 +91,13 @@ class BotStore:
             if result.rowcount != 1:
                 raise ValueError("Bot 凭据已更换，请重新绑定。")
 
-    def set_enabled(self, enabled: bool) -> None:
+    def set_enabled(self, enabled: bool, *, commands: bool = False) -> None:
         with self._transaction() as db:
             current = self._read(db)
             if enabled and (current is None or not current.recipient):
                 raise ValueError("请先绑定 QQ 接收目标。")
-            db.execute("UPDATE bot SET enabled = ? WHERE id = 1", (enabled,))
+            column = "commands_enabled" if commands else "enabled"
+            db.execute(f"UPDATE bot SET {column} = ? WHERE id = 1", (enabled,))
 
     def claim_weekly(self, slot: dt.datetime) -> BotConfig | None:
         with self._transaction() as db:

@@ -61,16 +61,21 @@ def read_lists(database: Path, now: dt.datetime) -> tuple[list[str], list[str]]:
     return open_lines, done_lines
 
 
-def render_pages(pending: list[str], completed: list[str], now: dt.datetime) -> list[str]:
+def render_pages(pending: list[str], completed: list[str] | None, now: dt.datetime) -> list[str]:
     today = now.astimezone(BEIJING).date()
     monday = today - dt.timedelta(days=today.weekday())
     sunday = monday + dt.timedelta(days=6)
     header = f"装修周待办 · 本周 {monday:%m-%d} 至 {sunday:%m-%d}"
+    if completed is None:
+        header = "装修周待办 · 当前未完成"
     # 预留页码与章节标题，每条事项独占一行。
     page_budget = MAX_BYTES - len(header.encode()) - 40
     pages: list[str] = []
     current = ""
-    for label, lines in (("未解决待办", pending), ("本周已解决", completed)):
+    sections = [("未解决待办", pending)]
+    if completed is not None:
+        sections.append(("本周已解决", completed))
+    for label, lines in sections:
         heading = f"【{label} · {len(lines)} 项】"
         for index, line in enumerate(lines or ["无"]):
             budget = page_budget - len(heading.encode()) - 3

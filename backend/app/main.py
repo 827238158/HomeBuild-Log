@@ -127,13 +127,17 @@ def create_app(
         bot_store.initialize()
         bot = BotService(bot_store, paths.database_file)
         app.state.qq_bot = bot
+        bot.commands.refresh()
         push_task = asyncio.create_task(bot.run_schedule())
         try:
             yield
         finally:
             bot.cancel_binding()
+            bot.commands.stop()
             push_task.cancel()
             tasks = [push_task]
+            if bot.commands.task:
+                tasks.append(bot.commands.task)
             if bot.task:
                 tasks.append(bot.task)
             await asyncio.gather(*tasks, return_exceptions=True)
