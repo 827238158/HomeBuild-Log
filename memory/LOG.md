@@ -103,3 +103,5 @@
 - 2026-12-17：Ubuntu 经校验的 Git bundle 快进至 GitHub `ae163ecc9d71`，用 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用。无数据库迁移、未创建恢复点，未操作真实档案合并。新容器 healthy，SQLite 完整性 ok、revision 0023；内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验。Caddy 保持运行，Mihomo 未启用。
 
 - 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 GitHub `44435f90e1ff`，通过 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用，迁移真实库至 `0024_add_weekly_todos`，建立独立周待办表。按小主此前要求未创建恢复点；旧镜像不能直接用于已升级数据库。新容器 healthy，SQLite 完整性 ok，周待办表结构已核验，内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验；Caddy 运行，Mihomo inactive。
+
+- 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 `9be1aa026d8b`，国内镜像参数构建。阿里云 PyPI 下载停滞后停止该构建，改用腾讯云 PyPI 一次重试成功；未开启 Mihomo。主应用和独立 QQ 推送均切换为 `homebuild-log:9be1aa026d8b`，沿用 QQ 凭据与去重卷。主应用 healthy、推送容器运行，推送 `--check` 验证配置和正式数据可读且未发消息；SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 均返回 200，HTTPS 证书校验通过。本次无迁移，未创建恢复点。

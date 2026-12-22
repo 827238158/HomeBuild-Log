@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +20,8 @@ from app.api.domain import router as domain_router
 from app.api.extractions import router as extractions_router
 from app.api.health import router as health_router
 from app.api.pitfalls import router as pitfalls_router
+from app.api.qq_bot import BotService
+from app.api.qq_bot import router as qq_bot_router
 from app.api.research import router as research_router
 from app.api.reviews import router as reviews_router
 from app.api.sources import router as sources_router
@@ -30,6 +33,7 @@ from app.core.config import SecretsConfig
 from app.core.paths import PROJECT_ROOT, StoragePaths, ensure_storage_directories, get_storage_paths
 from app.db import create_database_engine
 from app.health import HealthChecker, RuntimeHealthChecker
+from app.qq_bot_store import STATE_FILENAME, BotStore
 
 # 无需认证即可访问的路径前缀
 _PUBLIC_PREFIXES = ("/api/v1/health", "/api/v1/auth", "/openapi.json", "/docs", "/redoc")
@@ -119,9 +123,20 @@ def create_app(
         # 共享连接池由应用生命周期统一释放；测试可替换 transport/client。
         # 不继承系统代理，避免缺少可选 SOCKS 依赖时阻断本地服务启动。
         app.state.ai_http_client = httpx.Client(trust_env=False)
+        bot_store = BotStore(paths.config / STATE_FILENAME)
+        bot_store.initialize()
+        bot = BotService(bot_store, paths.database_file)
+        app.state.qq_bot = bot
+        push_task = asyncio.create_task(bot.run_schedule())
         try:
             yield
         finally:
+            bot.cancel_binding()
+            push_task.cancel()
+            tasks = [push_task]
+            if bot.task:
+                tasks.append(bot.task)
+            await asyncio.gather(*tasks, return_exceptions=True)
             app.state.ai_http_client.close()
             engine.dispose()
 
@@ -142,6 +157,7 @@ def create_app(
     application.include_router(transcriptions_router, prefix="/api/v1")
     application.include_router(views_router, prefix="/api/v1")
     application.include_router(weekly_todos_router, prefix="/api/v1")
+    application.include_router(qq_bot_router, prefix="/api/v1")
     frontend_directory = static_directory or PROJECT_ROOT / "frontend" / "dist"
     if frontend_directory.is_dir():
         # 所有 API 路由均已注册，根挂载仅接管页面和静态资源。

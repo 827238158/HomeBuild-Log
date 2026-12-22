@@ -10,14 +10,12 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo
+
+from app.qq_bot_client import post, send_messages
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 SEND_TIMES = (dt.time(9, 30), dt.time(19, 30))
-QQ_API = "https://api.bot.qq.com"
 MAX_BYTES = 1900
 LOG = logging.getLogger("weekly-todo-push")
 
@@ -92,57 +90,12 @@ def render_pages(pending: list[str], completed: list[str], now: dt.datetime) -> 
     ]
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def post(path: str, payload: dict, stage: str, headers: dict | None = None) -> dict:
-    request = Request(
-        QQ_API + path,
-        data=json.dumps(payload, ensure_ascii=False).encode(),
-        headers={"Content-Type": "application/json", **(headers or {})},
-    )
-    try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=15) as response:
-            result = json.load(response)
-    except HTTPError as exc:
-        try:
-            code = json.load(exc).get("code")
-        except (OSError, ValueError, AttributeError):
-            code = None
-        suffix = f" QQ {code}" if type(code) is int else ""
-        raise RuntimeError(f"{stage} HTTP {exc.code}{suffix}") from None
-    except (URLError, TimeoutError, OSError, ValueError):
-        raise RuntimeError(f"{stage} 响应未确认") from None
-    if not isinstance(result, dict):
-        raise RuntimeError(f"{stage} 响应未确认")
-    return result
-
-
 def send(pages: list[str], config: dict) -> None:
-    recipient_kind = config.get("recipientKind", "private")
-    if recipient_kind not in {"private", "group"}:
-        raise ValueError("无效的 QQ 收件类型")
-    endpoint = "groups" if recipient_kind == "group" else "users"
-    app_id = config["appId"]
-    auth = post(
-        "/app/getAppAccessToken", {"appId": app_id, "clientSecret": config["appSecret"]}, "QQ 鉴权"
+    send_messages(
+        pages, config["appId"], config["appSecret"], config.get("recipientKind", "private"),
+        config["recipient"], request=post,
     )
-    token = auth.get("access_token")
-    if not token or not isinstance(token, str):
-        code = auth.get("code")
-        suffix = f" QQ {code}" if type(code) is int else ""
-        raise RuntimeError(f"QQ 鉴权未取得令牌{suffix}")
-    target = quote(config["recipient"], safe="")
-    headers = {"Authorization": f"QQBot {token}", "X-Union-Appid": app_id}
-    for index, page in enumerate(pages, 1):
-        # QQ 的主动私聊请求不携带入站消息标识。
-        result = post(f"/v2/{endpoint}/{target}/messages", {"msg_type": 0, "content": page},
-                      f"QQ 第 {index}/{len(pages)} 页", headers)
-        if not result.get("id"):
-            raise RuntimeError(f"QQ 第 {index}/{len(pages)} 页受理未确认")
-        LOG.info("QQ 已受理第 %d/%d 页", index, len(pages))
+    LOG.info("QQ 已受理周待办，共 %d 页", len(pages))
 
 
 def claim_slot(state: Path, slot: dt.datetime) -> bool:

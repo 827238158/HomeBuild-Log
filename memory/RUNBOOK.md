@@ -1,45 +1,42 @@
 # Runbook
 
-## 环境
-
-- 操作系统基线：Windows 11 本地开发。
-- Python：项目环境为 Conda `homebuild-log`，Python 3.13。
-- 显式解释器：`D:\Anaconda\envs\homebuild-log\python.exe`。
-- 前端：Node + npm，脚本以 `frontend/package.json` 为准。
-- 运行数据：项目根目录 `.local-data/`。
-
-执行 Python 命令前先确认解释器和 pip 属于同一环境，不要混用 base、项目环境和系统 Python。
+第一次使用请从 [README 快速开始](../README.md#快速开始) 选择平台。需要手动启动、检查或部署时，按下面的场景进入。
 
 ## Windows 本地启动
 
-安装 Python 3.13 和 Node.js 24（含 npm）后，在仓库根目录执行 `.\HomeBuild-Log.cmd`。首次启动询问是否安装锁定依赖。后端使用项目 `.venv`，前端使用 `frontend/node_modules`。依赖升级以锁文件变化为准。首次管理员密码显示在后端日志窗口。
+### 快速试用
+
+1. 准备 Python 3.13 和 Node.js 24（含 npm），在仓库根目录运行 `.\HomeBuild-Log.cmd`。
+2. 首次启动按提示确认安装锁定依赖。启动器使用项目 `.venv` 和 `frontend/node_modules`，并自动执行数据库迁移。
+3. 服务就绪后，浏览器会打开 `http://127.0.0.1:5173`。首次登录使用后端日志窗口显示的管理员密码。
 
 - `.\HomeBuild-Log.cmd Menu` 打开控制菜单，`.\HomeBuild-Log.cmd Stop` 停止由项目启动的进程。
 - 已有环境可指定 `.\HomeBuild-Log.cmd -PythonPath "你的 Python 路径"`，或设置 `HOMEBUILD_PYTHON`。启动器检查该环境的依赖，如缺少依赖，用同一解释器执行 `python -m pip install -r backend/requirements.lock`。
 - 若默认镜像尚未同步所需版本，可设置 `HOMEBUILD_PIP_INDEX_URL` 或 `HOMEBUILD_NPM_REGISTRY` 后重试。端口占用提示出现时，先识别占用进程。
 
-手动启动后端：
+### 手动开发
 
-```powershell
-Set-Location backend
-D:\Anaconda\envs\homebuild-log\python.exe -m alembic -c alembic.ini upgrade head
-D:\Anaconda\envs\homebuild-log\python.exe -m fastapi dev app/main.py --host 127.0.0.1 --port 8000
-```
+在 Windows 11 上分别启动前后端。以下后端命令使用本项目已有的 Conda `homebuild-log`（Python 3.13）。首次准备依赖参见[后端安装与检查](#后端安装与检查)和[前端安装与检查](#前端安装与检查)；安装前确认解释器和 pip 属于同一环境。运行数据位于项目根目录 `.local-data/`。
 
-根目录控制菜单会在启动前自动执行同一迁移命令；迁移失败时不会启动后端或前端。
+1. 在仓库根目录打开 PowerShell，迁移成功后启动后端。
 
-手动启动前端：
+   ```powershell
+   Set-Location backend
+   D:\Anaconda\envs\homebuild-log\python.exe -m alembic -c alembic.ini upgrade head
+   if ($LASTEXITCODE -eq 0) {
+       $env:PYTHONUTF8 = '1'
+       D:\Anaconda\envs\homebuild-log\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   }
+   ```
 
-```powershell
-Set-Location frontend
-npm run dev
-```
+2. 在仓库根目录另开一个 PowerShell，启动前端。
 
-访问：
+   ```powershell
+   Set-Location frontend
+   npm run dev
+   ```
 
-- 前端：`http://127.0.0.1:5173`
-- 后端健康：`http://127.0.0.1:8000/api/v1/health`
-- OpenAPI：`http://127.0.0.1:8000/docs`
+3. 打开 `http://127.0.0.1:5173`。后端健康检查在 `http://127.0.0.1:8000/api/v1/health`，OpenAPI 在 `http://127.0.0.1:8000/docs`。
 
 ## 后端安装与检查
 
@@ -88,16 +85,34 @@ $env:MIMO_API_KEY = "你的 MiMo Key"
 
 ## QQ 周待办推送
 
-Ubuntu 上用独立 Compose 项目 `homebuild-qq` 管理推送，使用仓库中的 `deploy/compose.qq.yaml`。部署配置放在 `~/.local/share/homebuild-qq/push.env`，其中 `HOMEBUILD_QQ_IMAGE` 使用本次主应用镜像，`HOMEBUILD_QQ_DATABASE_DIR` 指向正式 SQLite 所在的绝对目录，`HOMEBUILD_QQ_CONFIG_GID` 对应凭据文件所在组。凭据位于 `~/.config/homebuild-qq/credentials.json`，也可通过 `HOMEBUILD_QQ_CREDENTIALS_FILE` 指定绝对路径。凭据目录 0700、文件 0640，由容器补充宿主 GID 读取。SQLite 目录和 QQ 凭据均以只读方式挂载，独立卷登记已尝试的时间档。配置文件包含 `appId`、`appSecret` 和 `recipient`。
+### 新部署
+
+1. 先启动 Ubuntu 主应用，确认本机已有包含推送模块的主应用镜像，业务数据库已迁移到 `0025` 或更新版本。
+2. 准备 `~/.config/homebuild-qq/credentials.json`，填写 `appId`、`appSecret`、`recipient`。群发填写目标群标识并设置 `"recipientKind": "group"`，由群主开启主动发言。凭据目录和文件权限分别设为 `0700` 和 `0640`。
+3. 在 `~/.local/share/homebuild-qq/push.env` 中设置 `HOMEBUILD_QQ_IMAGE`（本机镜像名）、`HOMEBUILD_QQ_DATABASE_DIR`（SQLite 所在目录的绝对路径）、`HOMEBUILD_QQ_CONFIG_GID`（凭据文件的宿主组 ID）。凭据放在其他位置时，再设置 `HOMEBUILD_QQ_CREDENTIALS_FILE` 为绝对路径。Compose 只读挂载数据库和凭据，独立卷保存推送档次登记。
+4. 从仓库根目录执行预检，成功后启动并查看状态。预检只验证本地配置和数据可读性、显示数量和下次计划。启动后会在计划档次向配置的目标发送消息。
+
+   ```sh
+   qq_dir="$HOME/.local/share/homebuild-qq"
+   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml run --rm --no-deps -T weekly-todo-push --check &&
+   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml up -d weekly-todo-push &&
+   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml ps
+   ```
+
+### 查看现有群发服务
+
+在现有部署机上使用已配置的 `push.group.env` 和 `compose.group.yaml`，依次查看状态、近期日志，或单独运行预检。以下命令均不会发送消息。
 
 ```sh
 qq_dir="$HOME/.local/share/homebuild-qq"
-# 从仓库根目录执行。
 docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" ps
 docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" logs --tail 20 weekly-todo-push
+docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" run --rm --no-deps -T weekly-todo-push --check
 ```
 
-使用相同 Compose 参数执行 `run --rm --no-deps -T weekly-todo-push --check` 可检查配置、真实数据的读取权限和下次计划，仅输出数量，不发送消息。若恢复到 0025 之前的数据库，先停止该推送服务。
+若恢复到 `0025` 之前的数据库，先停止该推送服务。
+
+### Windows 本地预检
 
 Windows 可在 `backend` 目录用同一个项目解释器运行 `python -m app.weekly_todo_push --check --db <临时数据库> --config <含占位值的JSON>`。临时数据库需迁移到当前 head。
 
@@ -199,7 +214,7 @@ sudo sh ./verify.sh
 ## Codex 项目 Hooks
 
 - 配置：`.codex/hooks.json`；脚本：`.codex/hooks/`。
-- `UserPromptSubmit` 按 `.codex/hooks/memory_routes.json` 检索；`PostToolUse` 仅采集具有明确失败状态的匿名类型与指纹；首次 `Stop` 强制续行一次以完成记忆审计，续行后的 `Stop` 放行，避免循环。重复或高价值失败另附踩坑审计线索。
+- `UserPromptSubmit` 按 `.codex/hooks/memory_routes.json` 检索；`PostToolUse` 仅采集具有明确失败状态的匿名类型与指纹。记忆 `Stop` Hook 清理本轮临时状态后直接放行。记忆核对在最终答复前按 `AGENTS.md` 完成。
 - 不再扫描或哈希整个工作区，不根据提示词或文档中的报错文字要求归档。没有实际复用价值时无需更新记忆。
 - 项目 Hook 使用 Windows base Python；应用后端继续使用本手册的项目环境。当前 Hook 命令为本机绝对路径，迁移主机/克隆目录时须重配并重新审查。
 - Hook 不自动修改记忆文件，也不保存完整命令、参数或工具日志。

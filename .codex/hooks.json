@@ -1,5 +1,5 @@
 {
-  "description": "HomeBuild Log 的定向记忆检索与结束前一次性记忆审计。",
+  "description": "HomeBuild Log 的项目记忆检索与 UI 检查。",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -44,7 +44,7 @@
           {
             "type": "command",
             "command": "D:\\Anaconda\\python.exe -X utf8 -B \"G:\\BackUp\\AI+网络项目孵化\\HomeBuild Log\\.codex\\hooks\\memory_gate.py\"",
-            "statusMessage": "Reviewing project memory",
+            "statusMessage": "Cleaning project memory state",
             "timeout": 15
           }
         ]

@@ -1,8 +1,14 @@
 # 当前状态
 
+## 2026-12-22 本地实现待联调 · QQ Bot 自助接入
+
+- 「维护 → QQ Bot」支持每套部署配置一个 Bot，通过一次性绑定码接收群聊或私聊目标，提供测试消息和周待办总开关。定时推送随应用启动，默认关闭，沿用北京时间 09:30、19:30 和旧清单；凭据、目标、开关与去重保存在 `.local-data/config/qq-bot.sqlite3`，无业务数据库迁移。
+- 后端全量 362 项通过，之后的最终 QQ 定向回归 11 项通过；前端全量 499 项、类型检查、构建、相关 Ruff 和界面扫描通过。隔离 Edge 用模拟接口验证保存、绑定、测试和开关，320／390／1440 像素下无横向溢出。
+- 迁移入口为 `python -m app.qq_bot_migrate`，步骤见 `docs/qq-bot.md`。已用占位凭据和临时数据库验证预检、导入和档次去重。待新建测试 Bot 验证内网真实群聊／私聊绑定和主动消息实收，再做 Ubuntu Docker 演练与正式切换。现有 Ubuntu 推送未操作。
+
 - QQ 群发标题现显示北京时间周一至周日的日期范围。线上预览为「装修周待办 · 本周 12-21 至 12-27」，5 项推送定向测试通过。按小主授权，QQ 已受理一条带新标题的真实周待办群发，客户端实收仍待确认。
 
-## 2026-12-21 开发完成待部署 · 周待办完成日期与行内编辑
+## 2026-12-21 已部署待实机验收 · 周待办完成日期与行内编辑
 
 - 正式库只读核对当天计划的唯一已完成周待办有完成时间。旧接口未返回该字段。修订后列表显示北京时间完成日期，已完成事项可补录或更正日期，按当日零点保存；沿用 0025，无需迁移。
 - 编辑区跟随事项行。隔离 Edge 模拟 1440、820、390、360 像素宽度时单行且比事项行矮，320 像素时换行且无横向溢出。前端 499 项及构建、后端相关 18 项、Ruff 均通过。
@@ -10,10 +16,10 @@
 ## 2026-12-21 已发布 · 快速启动、QQ 周待办推送和装修档案
 
 - 群主开启主动发言后，Ubuntu 主动发送模拟清单成功，小主确认群内实收。定时推送现仅发该群，镜像为 homebuild-log:qq-group-40f4e10efcdc。
-- 群发改动仍在 Windows 工作区，未随 `6a8fa822b89a` 发布。应用与 QQ 推送当前镜像不同，重新同版发布时须沿用已确认的群发配置。
+- 群发标题改动已随 `9be1aa026d8b` 发布；主应用与 QQ 推送使用同一镜像，原群发配置及去重卷保留。
 
-- Windows、GitHub `main` 和 Ubuntu 源码均为 `6a8fa822b89a`。正式应用使用源码构建镜像 `homebuild-log:6a8fa822b89a`。内网 HTTPS 健康，SQLite revision 为 `0025_weekly_todo_completed_at`，切换前后 SQLite 完整性、外键、业务表计数和附件清单一致。
-- Ubuntu 只读推送继续按北京时间 09:30、19:30 向已确认的 QQ 群发送，沿用独立 Compose 项目与去重卷。线上 `--check` 通过，6 条未完成、0 条可确认本周完成，下次为 2026-12-22 09:30 北京时间。手动真实清单一条已获 QQ 受理，客户端实收和自动投递待验收。
+- Windows、GitHub `main` 和 Ubuntu 源码均为 `9be1aa026d8b`。正式应用和 QQ 推送均使用 `homebuild-log:9be1aa026d8b`；应用 healthy，SQLite revision 为 `0025_weekly_todo_completed_at`、完整性 `ok`，内网 HTTPS 健康。
+- Ubuntu 只读推送继续按北京时间 09:30、19:30 向已确认的 QQ 群发送，沿用独立 Compose 项目与去重卷。更新后的线上 `--check` 通过，6 条未完成、1 条本周已完成，下次为 2026-12-22 09:30 北京时间；该检查未发送消息。手动真实清单一条已获 QQ 受理，客户端实收和自动投递待验收。
 - Windows 与 Ubuntu 的隔离克隆都验证了初始凭据登录、在 Edge 打开周待办并新增记录、重启后保留记录。Windows 模拟 `--check` 通过。现有后端 358 项、前端 498 项、相关 Ruff 和生产构建通过。
 
 ## 已部署待实机验收 · 装修档案修改与拆分、周待办按钮
@@ -172,9 +178,9 @@
 
 ## 最近确认的运行环境：2026-12-21 Ubuntu Docker 与内网 HTTPS
 
-- Ubuntu 源码、本地 `main` 与 GitHub `origin/main` 均为 `44435f90e1ff`；应用镜像为 `homebuild-log:44435f90e1ff`，容器 healthy。Ubuntu 上使用 Caddy 根证书验证内网 HTTPS 健康接口通过，其他设备与新功能仍待实机验收。未创建数据恢复点。
-- 通过经两端校验的完整 Git bundle 同步源码。临时 Dockerfile 使用 DaoCloud 基础镜像、npmmirror 与阿里云 PyPI 构建，未启用 Mihomo；本次无 Alembic 迁移。
-- SQLite 完整性为 `ok`，数据库 revision 为 `0024_add_weekly_todos`，周待办表 6 列已核验；局域网 `192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200。Caddy 及证书卷保留，Mihomo 为 inactive。
+- Ubuntu 源码、本地 `main` 与 GitHub `origin/main` 均为 `9be1aa026d8b`；主应用镜像和 QQ 推送镜像均为 `homebuild-log:9be1aa026d8b`，应用 healthy、推送容器运行中。Ubuntu 上使用 Caddy 根证书验证内网 HTTPS 健康接口通过，其他设备与新功能仍待实机验收。本次无新迁移，未创建数据恢复点。
+- 通过经两端校验的完整 Git bundle 同步源码。Dockerfile 构建参数使用 DaoCloud 基础镜像、npmmirror 与腾讯云 PyPI；阿里云 PyPI 本次下载停滞后改用腾讯云成功，未启用 Mihomo。
+- SQLite 完整性为 `ok`，数据库 revision 为 `0025_weekly_todo_completed_at`；局域网 `192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200。Caddy 及证书卷保留，Mihomo 为 inactive。
 
 ## 最近确认的运行环境：2026-10-14 Ubuntu Docker 与内网 HTTPS
 

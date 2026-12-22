@@ -12,7 +12,6 @@ import tempfile
 from pathlib import Path
 from collections import Counter
 
-from memory_gate import summarize_tool_signals
 from memory_router import build_context, load_categories, parse_sections
 
 HOOKS = Path(__file__).resolve().parent
@@ -96,13 +95,6 @@ class MemorySignalCollectorTests(unittest.TestCase):
         self.assertIn("依赖或环境", signal["markers"])
         self.assertNotIn("secret-value", json.dumps(signal, ensure_ascii=False))
 
-    def test_repeated_transient_failure_becomes_high_signal(self) -> None:
-        signal = {"fingerprint": "same", "markers": ["超时"], "strong": False}
-
-        self.assertEqual(summarize_tool_signals([signal]), [])
-        self.assertIn("同一工具操作重复失败", summarize_tool_signals([signal, signal]))
-
-
 class RegressionTests(unittest.TestCase):
     def test_duplicate_sections_preserve_both_entries(self):
         parsed = parse_sections("## 前端 UI\n- 抽屉遮挡\n## Docker\n- 镜像\n## 前端 UI\n- 图表")
@@ -167,49 +159,16 @@ class HookLifecycleTests(unittest.TestCase):
         return self.call("memory_signal_collector.py", tool_name="exec_command",
                          tool_input={"cmd": "same-operation"}, tool_response=response)
 
-    def test_read_only_deployment_consultation_gets_one_audit_pass(self):
-        self.start()
-        output = self.call("memory_gate.py", last_assistant_message="已确认部署流程。")
-        self.assertEqual(output["decision"], "block")
-        self.assertIn("只读咨询", output["reason"])
-
-    def test_successful_document_read_with_errors_never_escalates(self):
-        self.start()
-        self.collect({"exit_code": 0, "output": "ModuleNotFoundError 迁移失败 timeout"})
-        output = self.call("memory_gate.py")
-        self.assertEqual(output["decision"], "block")
-        self.assertIn("CURRENT", output["reason"])
-        self.assertNotIn("失败线索", output["reason"])
-
-    def test_one_transient_failure_does_not_escalate(self):
-        self.start()
-        self.collect({"exit_code": 1, "output": "timed out"})
-        output = self.call("memory_gate.py")
-        self.assertEqual(output["decision"], "block")
-        self.assertNotIn("失败线索", output["reason"])
-
-    def test_repeated_failure_prompts_one_audit_and_cleans_state(self):
-        self.start()
-        for _ in range(2):
-            self.collect({"exit_code": 1, "output": "timed out"})
-        output = self.call("memory_gate.py")
-        self.assertEqual(output["decision"], "block")
-        self.assertIn("CURRENT", output["reason"])
-        self.assertIn("重复失败", output["reason"])
-        self.assertEqual(self.call("memory_gate.py", stop_hook_active=True), {"continue": True})
-        self.assertEqual(list(Path(self.temp.name).rglob("*.json")), [])
-
-    def test_strong_failure_prompts_audit(self):
+    def test_stop_allows_original_answer_and_clears_turn_state(self):
         self.start()
         self.collect({"exit_code": 1, "output": "ModuleNotFoundError"})
-        output = self.call("memory_gate.py")
-        self.assertEqual(output["decision"], "block")
-        self.assertIn("依赖或环境", output["reason"])
+        self.assertTrue(list(Path(self.temp.name).rglob("*.json")))
+        self.assertEqual(self.call("memory_gate.py"), {"continue": True})
+        self.assertEqual(list(Path(self.temp.name).rglob("*.json")), [])
 
-    def test_missing_state_degrades_visibly(self):
-        output = self.call("memory_gate.py")
-        self.assertEqual(output["decision"], "block")
-        self.assertIn("状态缺失", output["reason"])
+    def test_stop_allows_original_answer_without_state(self):
+        self.assertEqual(self.call("memory_gate.py"), {"continue": True})
+
 
     def test_missing_root_degrades_visibly(self):
         output = self.call("memory_router.py", cwd=self.temp.name)

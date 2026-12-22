@@ -19,6 +19,7 @@ import { LazyEChart as EChart } from './LazyEChart'
 import { PitfallsView } from './PitfallsView'
 import { ResearchView } from './ResearchView'
 import { RecentReview } from './RecentReview'
+import { QQBotSettings } from './QQBotSettings'
 import { TopicsView } from './TopicsView'
 import { WorkspaceAtmosphere } from './WorkspaceAtmosphere'
 import { chartPalette, chartSummary, donutOption, horizontalBarOption, lineOption } from './chartConfig'
@@ -47,7 +48,7 @@ import { recordStatusLabel, recordTypeLabels } from './recordLabels'
 import { recordConfig, statusesForRecordType } from './recordConfig'
 import { formatBeijingDateTime, formatCalendarDate } from './time'
 
-type ViewName = 'recent' | 'overview' | 'topics' | 'capture' | 'timeline' | 'ledger' | 'issues' | 'pitfalls' | 'research' | 'spaces' | 'archives' | 'records' | 'ai' | 'search'
+type ViewName = 'recent' | 'overview' | 'topics' | 'capture' | 'timeline' | 'ledger' | 'issues' | 'pitfalls' | 'research' | 'spaces' | 'archives' | 'records' | 'ai' | 'qq-bot' | 'search'
 
 const viewLabels: Array<{ key: ViewName; label: string }> = [
   { key: 'recent', label: '近期回顾' },
@@ -63,6 +64,7 @@ const viewLabels: Array<{ key: ViewName; label: string }> = [
   { key: 'archives', label: '装修档案' },
   { key: 'records', label: '记录分析' },
   { key: 'ai', label: 'AI 运行记录' },
+  { key: 'qq-bot', label: 'QQ Bot' },
   { key: 'search', label: '搜索' },
 ]
 
@@ -70,7 +72,7 @@ const viewGroups: Array<{ label: string; items: ViewName[] }> = [
   { label: '日常记录', items: ['topics', 'ledger', 'issues', 'research', 'pitfalls'] },
   { label: '查看与回顾', items: ['recent', 'overview', 'timeline', 'spaces', 'records', 'search'] },
   { label: '辅助工具', items: ['capture'] },
-  { label: '维护', items: ['archives', 'ai'] },
+  { label: '维护', items: ['archives', 'ai', 'qq-bot'] },
 ]
 
 function NavIcon({ view }: { view: ViewName }) {
@@ -88,6 +90,7 @@ function NavIcon({ view }: { view: ViewName }) {
     {view === 'archives' && <><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v11h14V9M10 13h4" /></>}
     {view === 'records' && <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>}
     {view === 'ai' && <><path d="m12 3 1.3 4.2L17.5 8.5l-4.2 1.3L12 14l-1.3-4.2-4.2-1.3 4.2-1.3L12 3Z" /><path d="m18 14 .7 2.3L21 17l-2.3.7L18 20l-.7-2.3L15 17l2.3-.7L18 14Z" /></>}
+    {view === 'qq-bot' && <><path d="M12 7V4m-7 15v2l3-2h11a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2Z" /><path d="M9 13h.01m6 0h.01" /></>}
     {view === 'search' && <><circle cx="11" cy="11" r="7" /><path d="m16.2 16.2 4 4" /></>}
   </svg>
 }
@@ -806,7 +809,7 @@ export function CoreViews({ children, onLogout, onOpenSource, onCaptureActiveCha
     <div className="workspace-main">
       <WorkspaceAtmosphere />
       <header className="workspace-topbar immersive-glass"><button ref={menuButton} type="button" className="menu-button" aria-label="打开导航" aria-expanded={navOpen} onClick={() => setNavOpen((value) => !value)}>☰</button><div><small>HomeBuild Log</small><strong>{currentLabel}</strong></div></header>
-      <main className="workspace-content">{returnToTopics && view !== 'topics' && <button type="button" className="topics-return" onClick={() => selectView('topics')}>返回主题</button>}{topicsVisited && <div hidden={view !== 'topics'}>{/* 保留主题选择，跨业务页面返回时继续查看同一事项。 */}<TopicsView initialTopicId={selectedTopicId} active={view === 'topics'} revision={viewRevision} onOpenRecord={openDetail} onOpenResearch={openResearch} onOpenPitfall={openPitfall} onCreate={createInTopic} onReview={id => { if(selectView('recent')) setReviewTopicId(id) }} /></div>}{view === 'overview' && <><section className="business-home" aria-label="日常记录入口"><div>{([{ key: 'ledger', title: '记账与查看流水' }, { key: 'issues', title: '记录待办与问题' }, { key: 'research', title: '打开调研笔记' }, { key: 'pitfalls', title: '记录踩坑与处理' }] as const).map(item => <button type="button" key={item.key} onClick={() => selectView(item.key)}><NavIcon view={item.key} /><strong>{item.title}</strong></button>)}</div></section><OverviewView onOpen={openDetail} onOpenResearch={openResearch} refreshRevision={viewRevision} /></>}{reviewVisited && <div hidden={view !== 'recent'}>{/* 保留回顾结果，查看引用后返回无需重新生成。 */}<RecentReview key={reviewTopicId} initialTopicId={reviewTopicId} revision={viewRevision} onOpen={(id, type) => type === 'pitfall' ? openPitfall(id) : type === 'research' ? openResearch(id) : openDetail(id)} /></div>}{view === 'capture' && children}{view === 'timeline' && <TimelineView onOpen={openDetail} refreshRevision={viewRevision} />}{view === 'ledger' && <LedgerView onOpen={openDetail} detailOpen={Boolean(detailId)} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'issues' && <IssuesView onOpen={openDetail} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'pitfalls' && <PitfallsView initialMatchId={searchMatchId} initialPitfallId={pitfallId} initialTopicId={creationTopicId} />}{view === 'research' && <ResearchView initialMatchId={searchMatchId} initialResearchId={researchId} initialTopicId={creationTopicId} />}{view === 'spaces' && <SpacesView onOpen={openDetail} refreshRevision={viewRevision} onManage={manageSpaces} />}{view === 'archives' && <ArchivesView initialType={archivesOpenSpaces ? 'spaces' : 'vendors'} />}{view === 'records' && <RecordsAnalyticsView onOpen={openDetail} refreshRevision={viewRevision} onCapture={() => selectView('capture')} />}{view === 'ai' && <AiAnalyticsView onAnalyze={onOpenSource ? () => openSource() : undefined} />}{view === 'search' && <SearchView onOpen={openDetail} refreshRevision={viewRevision} onOpenSource={openSource} onOpenTopic={id => {if(selectView('topics')) setSelectedTopicId(id)}} onOpenPitfall={openPitfall} onOpenMatch={(record,match)=>{if(match.kind==='research_entry') openResearch(record.id,match.id);else {openDetail(record.id);setSearchMatchId(match.id)}}} />}</main>
+      <main className="workspace-content">{returnToTopics && view !== 'topics' && <button type="button" className="topics-return" onClick={() => selectView('topics')}>返回主题</button>}{topicsVisited && <div hidden={view !== 'topics'}>{/* 保留主题选择，跨业务页面返回时继续查看同一事项。 */}<TopicsView initialTopicId={selectedTopicId} active={view === 'topics'} revision={viewRevision} onOpenRecord={openDetail} onOpenResearch={openResearch} onOpenPitfall={openPitfall} onCreate={createInTopic} onReview={id => { if(selectView('recent')) setReviewTopicId(id) }} /></div>}{view === 'overview' && <><section className="business-home" aria-label="日常记录入口"><div>{([{ key: 'ledger', title: '记账与查看流水' }, { key: 'issues', title: '记录待办与问题' }, { key: 'research', title: '打开调研笔记' }, { key: 'pitfalls', title: '记录踩坑与处理' }] as const).map(item => <button type="button" key={item.key} onClick={() => selectView(item.key)}><NavIcon view={item.key} /><strong>{item.title}</strong></button>)}</div></section><OverviewView onOpen={openDetail} onOpenResearch={openResearch} refreshRevision={viewRevision} /></>}{reviewVisited && <div hidden={view !== 'recent'}>{/* 保留回顾结果，查看引用后返回无需重新生成。 */}<RecentReview key={reviewTopicId} initialTopicId={reviewTopicId} revision={viewRevision} onOpen={(id, type) => type === 'pitfall' ? openPitfall(id) : type === 'research' ? openResearch(id) : openDetail(id)} /></div>}{view === 'capture' && children}{view === 'timeline' && <TimelineView onOpen={openDetail} refreshRevision={viewRevision} />}{view === 'ledger' && <LedgerView onOpen={openDetail} detailOpen={Boolean(detailId)} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'issues' && <IssuesView onOpen={openDetail} refreshRevision={viewRevision} initialTopicId={creationTopicId} />}{view === 'pitfalls' && <PitfallsView initialMatchId={searchMatchId} initialPitfallId={pitfallId} initialTopicId={creationTopicId} />}{view === 'research' && <ResearchView initialMatchId={searchMatchId} initialResearchId={researchId} initialTopicId={creationTopicId} />}{view === 'spaces' && <SpacesView onOpen={openDetail} refreshRevision={viewRevision} onManage={manageSpaces} />}{view === 'archives' && <ArchivesView initialType={archivesOpenSpaces ? 'spaces' : 'vendors'} />}{view === 'records' && <RecordsAnalyticsView onOpen={openDetail} refreshRevision={viewRevision} onCapture={() => selectView('capture')} />}{view === 'qq-bot' && <QQBotSettings />}{view === 'ai' && <AiAnalyticsView onAnalyze={onOpenSource ? () => openSource() : undefined} />}{view === 'search' && <SearchView onOpen={openDetail} refreshRevision={viewRevision} onOpenSource={openSource} onOpenTopic={id => {if(selectView('topics')) setSelectedTopicId(id)}} onOpenPitfall={openPitfall} onOpenMatch={(record,match)=>{if(match.kind==='research_entry') openResearch(record.id,match.id);else {openDetail(record.id);setSearchMatchId(match.id)}}} />}</main>
     </div>
     {/* 切换记录时重新建立详情状态，避免沿用上一条记录的编辑草稿。 */}
     {detailId && <RecordDetail key={detailId} recordId={detailId} initialMatchId={searchMatchId} closing={detailClosing} onClose={closeDetail} onExitComplete={finishDetailClose} onChanged={() => setViewRevision((value) => value + 1)} onOpen={openDetail} onOpenResearch={openResearch} />}

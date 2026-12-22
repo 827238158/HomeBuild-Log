@@ -14,6 +14,7 @@ dependencies = [
     "PyJWT>=2.8,<3",
     "sqlalchemy>=2.0,<2.1",
     "tzdata==2026.2; sys_platform == 'win32'",
+    "websockets>=16,<17",
 ]
 
 [project.optional-dependencies]
