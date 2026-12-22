@@ -32,7 +32,7 @@ app = ["prompts/*.txt"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = ["--basetemp=tests/.tmp", "-p", "no:cacheprovider"]
+addopts = ["--basetemp=tests/.tmp", "-p", "no:cacheprovider", "-o", "tmp_path_retention_policy=failed"]
 
 [tool.ruff]
 line-length = 100

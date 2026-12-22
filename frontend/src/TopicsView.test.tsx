@@ -100,6 +100,20 @@ describe('主题管理', () => {
     fireEvent.click(screen.getByRole('button', { name: '新增待办' }))
     expect(callbacks.onCreate).toHaveBeenCalledWith('issue', 'A')
   })
+  it('从超过一页的历史内容按类型和关键字检索，保留版本号', async () => {
+    const first = Array.from({ length: 100 }, (_, index) => record(String(index)))
+    const old = { ...record('旧记录', 'research'), version: 7 }
+    vi.mocked(domain.listRecords).mockResolvedValueOnce(first).mockResolvedValue([old])
+    vi.mocked(api.linkTopicRecord).mockResolvedValue(topic('A'))
+    await openTopic()
+    fireEvent.click(screen.getByRole('button', { name: '关联已有内容' }))
+    await screen.findByRole('button', { name: '加载更多记录' })
+    choose('内容类型', '调研')
+    fireEvent.change(screen.getByLabelText('搜索已有内容'), { target: { value: '旧记录' } })
+    fireEvent.click(await screen.findByRole('button', { name: '关联：事项旧记录' }))
+    expect(domain.listRecords).toHaveBeenCalledWith(undefined, true, { q: '旧记录', recordType: 'research', offset: 0 })
+    await waitFor(() => expect(api.linkTopicRecord).toHaveBeenCalledWith('A', '旧记录', 7))
+  })
   it('关联已有正式记录与踩坑，解除关联仅调用归属接口', async () => {
     const linked = { ...topic('A'), records: [record('R')], pitfalls: [pitfall] }
     vi.mocked(api.linkTopicRecord).mockResolvedValue(linked)

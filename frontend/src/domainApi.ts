@@ -312,26 +312,6 @@ export interface CandidateBundle {
   warnings: string[]
 }
 
-export interface ExtractionRun {
-  id: string
-  request_id: string
-  source_id: string
-  attempt_no: number
-  requested_engine: string
-  provider: string | null
-  model: string | null
-  engine: string
-  status: 'succeeded' | 'failed'
-  duration_ms: number
-  prompt_tokens: number | null
-  completion_tokens: number | null
-  total_tokens: number | null
-  error_code: string | null
-  error_message: string | null
-  started_at: string
-  finished_at: string
-}
-
 export interface SourceDeletionImpact {
   source_id: string
   attachments: number
@@ -399,10 +379,17 @@ export const getSourceDeletionImpact = (id: string) =>
   requestJson<SourceDeletionImpact>(`${API_BASE}/sources/${id}/deletion-impact`)
 export const deleteSource = (id: string) =>
   requestJson<SourceDeletionResult>(`${API_BASE}/sources/${id}`, { method: 'DELETE' })
-export const listRecords = (sourceId?: string, includeArchived = true) =>
-  requestJson<DomainRecord[]>(
-    `${API_BASE}/records?include_archived=${includeArchived}${sourceId ? `&source_id=${encodeURIComponent(sourceId)}` : ''}`,
-  )
+export function listRecords(sourceId?: string, includeArchived = true, options: {
+  q?: string; recordType?: string; offset?: number; ids?: string[]
+} = {}) {
+  const params = new URLSearchParams({ include_archived: String(includeArchived) })
+  if (sourceId) params.set('source_id', sourceId)
+  if (options.q) params.set('q', options.q)
+  if (options.recordType) params.set('record_type', options.recordType)
+  if (options.offset) params.set('offset', String(options.offset))
+  for (const id of options.ids ?? []) params.append('ids', id)
+  return requestJson<DomainRecord[]>(`${API_BASE}/records?${params}`)
+}
 export const createRecord = (payload: Record<string, unknown>) =>
   requestJson<DomainRecord>(`${API_BASE}/records`, {
     method: 'POST',
@@ -420,8 +407,6 @@ export const createExtraction = (
   `${API_BASE}/sources/${sourceId}/extractions?engine=${engine}`,
   { method: 'POST' },
 )
-export const getCandidateBundle = (bundleId: string) =>
-  requestJson<CandidateBundle>(`${API_BASE}/candidate-bundles/${bundleId}`)
 export const getLatestCandidateBundle = (sourceId: string) =>
   requestJson<CandidateBundle | null>(
     `${API_BASE}/sources/${sourceId}/candidate-bundles/latest`,
@@ -444,9 +429,6 @@ export const deferCandidate = (bundleId: string, candidateKey: string, expectedV
     `${API_BASE}/candidate-bundles/${bundleId}/suggestions/${encodeURIComponent(candidateKey)}/defer`,
     { method: 'POST', body: JSON.stringify({ expected_version: expectedVersion }) },
   )
-export const listExtractionRuns = (sourceId?: string) => requestJson<ExtractionRun[]>(
-  `${API_BASE}/extraction-runs${sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : ''}`,
-)
 export const updateRecord = (id: string, payload: Record<string, unknown>) =>
   requestJson<DomainRecord>(`${API_BASE}/records/${id}`, {
     method: 'PATCH',

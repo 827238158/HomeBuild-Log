@@ -4,6 +4,7 @@
 
 | 日期 | 事项 | 摘要 |
 | --- | --- | --- |
+| 2026-12-22 | 本机旧恢复资料清理 | 按小主确认，核对当前数据与运行引用后，删除 8 月的本地导出包、旧数据库备份与基线、临时权限恢复资料、试用副本和验收产物。Windows 运行库保留，Ubuntu 端未执行清理。 |
 | 2026-12-21 | QQ 群推送改为每天两次 | 取消北京时间 13:00，保留 09:30 和 19:30，推送镜像 `homebuild-log:qq-group-40f4e10efcdc`。线上配置核对及 5 项定向测试通过。 |
 | 2026-12-21 | 调整 QQ 群推送时间 | 改为北京时间 09:30、13:00、19:30，推送镜像 `homebuild-log:qq-group-a9ba49afbb23`。上线后手动提交一条真实清单，QQ 已受理。 |
 | 2026-12-21 | QQ 周待办切换为群发 | 群主启用主动发言后模拟清单实收。独立推送容器换为 `homebuild-log:qq-group-b09ce5896324`，只发已确认目标群，原四档时间保持。 |
@@ -73,7 +74,7 @@
 
 - 2026-10-15：语音与UI修复版部署至 Ubuntu。服务器 fast-forward 到 `5a9641c`；DaoCloud Node 元数据请求临时502，改用服务器已缓存的同版本基础镜像，npm与PyPI继续使用国内源完成构建 `homebuild-log:5a9641c97cbf`，无需代理。本次无迁移，停写归档及SHA-256校验通过，切换前后12类业务表计数、SQLite完整性与0022 revision一致。应用 healthy，HTTP/HTTPS健康接口通过，Caddy和证书卷保留，Mihomo关闭。
 
-- 2026-10-16：按小主确认实施调研阅读优先与全系统界面精简。调研详情以过程为主，追加按需展开，归档后先恢复再追加；主题／背景／关联收纳到折叠事项信息，保留版本、草稿与冲突保护。接口新增归档409拒写及追加读取版本CAS，不做数据库迁移。全系统移除冗余研发说明、取消文本域缩放手柄、对齐踩坑经过与主题；超长转写草稿随收起保留。前端283项全量、后端调研7项、相关Ruff、类型构建和五种宽度隔离Edge模拟验收通过，未部署。
+- 2026-10-16：按小主确认实施调研阅读优先与全系统界面精简。调研详情以过程为主，追加按需展开，归档后先恢复再追加；主题／背景／关联收纳到折叠事项信息，保留版本、草稿与冲突保护。接口新增归档409拒写及追加读取版本CAS，不做数据库迁移。全系统移除冗余研发说明、取消文本域缩放手柄、对齐踩坑经过与主题；超长转写草稿随收起保留。前端283项全量、后端调研7项、相关Ruff、类型构建和五种宽度隔离Edge模拟验收通过。此版本后来已部署。
 
 - 2026-10-17：Ubuntu 服务更新至 `6b9f6888a395`。服务器源码已与本地及 GitHub `main` 对齐；一次性临时 Dockerfile 通过 DaoCloud、npmmirror 和阿里云 PyPI 构建 `homebuild-log:6b9f6888a395`，清华 PyPI 缺少锁定的 `alembic==1.18.5` 后经国内镜像核对切换到阿里云源。按小主明确要求未创建本次恢复点；仅重建 app，Caddy 与 HTTPS 证书卷保留。新容器 healthy，SQLite 完整性 `ok`、revision `0022_add_due_date_and_record_version`、35 张业务表均验证通过，`192.168.1.17` 的 HTTP/HTTPS 健康接口返回 200；Mihomo 未启用且最终 inactive。
 
@@ -97,13 +98,15 @@
 
 - 2026-10-30：Ubuntu Docker 服务更新至 `964de452f8e3`。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:964de452f8e3`。本次含 `0023_add_ledger_refund_links` 迁移，按小主既有决定未创建恢复备份；迁移仅为 `ledger_details` 增加可空退款归属字段、外键和索引，未推测或改写历史退款。新容器 healthy，SQLite 完整性 `ok`、revision 为0023、字段与索引均存在，35张业务表及 `192.168.1.17` 的 HTTP/HTTPS 健康接口通过；Caddy 保留运行，Mihomo inactive，临时 bundle 和构建日志已清理。
 
-- 2026-11-09：Ubuntu Docker 服务更新至 `c58a042cc7f1`（装修档案管理与表单就地新增）。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:c58a042cc7f1`。本次无 Alembic 迁移，按小主既有决定未创建恢复点；仅重建 app，Caddy 与 HTTPS 证书卷保留。新容器 healthy，SQLite 完整性 `ok`、revision `0023_add_ledger_refund_links`，`192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200；Mihomo 未启动且最终 inactive，临时 bundle 和构建日志已清理。
+- 2026-11-09：Ubuntu Docker 服务更新至 `c58a042cc7f1`（装修档案管理、表单就地新增及概览最近动态类别胶囊高度修复）。完整 Git bundle 经本地与服务器验证后将源码 fast-forward；使用 DaoCloud、npmmirror 和阿里云 PyPI 的一次性临时 Dockerfile 构建并切换 `homebuild-log:c58a042cc7f1`。本次无 Alembic 迁移，按小主既有决定未创建恢复点；仅重建 app，Caddy 与 HTTPS 证书卷保留。新容器 healthy，SQLite 完整性 `ok`、revision `0023_add_ledger_refund_links`，`192.168.1.17` 的 HTTP/HTTPS 健康接口均返回 200；Mihomo 未启动且最终 inactive，临时 bundle 和构建日志已清理。
 - 2026-11-30：Ubuntu 更新至 `ad602d4a2a30`，完整 Git bundle 经两端验证并快进；以 DaoCloud、npmmirror、阿里云 PyPI 构建并切换应用，无迁移、未创建恢复点。容器 healthy，SQLite 完整性 ok、revision 0023，Ubuntu 局域网地址 HTTP/HTTPS 健康接口均为 200；Caddy 保留运行，Mihomo 未开启。真实设备及新功能仍待验收。
 
 - 2026-12-17：Ubuntu 经校验的 Git bundle 快进至 GitHub `ae163ecc9d71`，用 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用。无数据库迁移、未创建恢复点，未操作真实档案合并。新容器 healthy，SQLite 完整性 ok、revision 0023；内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验。Caddy 保持运行，Mihomo 未启用。
 
 - 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 GitHub `44435f90e1ff`，通过 DaoCloud、npmmirror 和阿里云 PyPI 构建并切换应用，迁移真实库至 `0024_add_weekly_todos`，建立独立周待办表。按小主此前要求未创建恢复点；旧镜像不能直接用于已升级数据库。新容器 healthy，SQLite 完整性 ok，周待办表结构已核验，内网 HTTP/HTTPS 健康接口均为 200，HTTPS 通过 Caddy 根证书校验；Caddy 运行，Mihomo inactive。
 
-- 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 `9be1aa026d8b`，国内镜像参数构建。阿里云 PyPI 下载停滞后停止该构建，改用腾讯云 PyPI 一次重试成功；未开启 Mihomo。主应用和独立 QQ 推送均切换为 `homebuild-log:9be1aa026d8b`，沿用 QQ 凭据与去重卷。主应用 healthy、推送容器运行，推送 `--check` 验证配置和正式数据可读且未发消息；SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 均返回 200，HTTPS 证书校验通过。本次无迁移，未创建恢复点。
+- 2026-12-21：Ubuntu 经校验的 Git bundle 快进至 `9be1aa026d8b`，国内镜像参数构建。周待办支持完成日期与行内编辑，群发标题增加周日期范围，手动真实清单已获 QQ 受理。Windows 和 Ubuntu 隔离克隆验证初始登录、新增周待办及重启持久化。阿里云 PyPI 下载停滞后停止该构建，改用腾讯云 PyPI 一次重试成功；未开启 Mihomo。主应用和独立 QQ 推送均切换为 `homebuild-log:9be1aa026d8b`，沿用 QQ 凭据与去重卷。主应用 healthy、推送容器运行，推送 `--check` 验证配置和正式数据可读且未发消息；SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 均返回 200，HTTPS 证书校验通过。本次无迁移，未创建恢复点。
 
 - 2026-12-22：Ubuntu 经校验的 Git bundle 快进至 `13aa27869512`，以 DaoCloud、npmmirror 和腾讯云 PyPI 构建并仅切换主应用。新 QQ Bot 自助接入仍待真实绑定与主动消息验收，因此未导入旧凭据、未开启新调度；独立 QQ 推送容器继续使用 `9be1aa026d8b`，避免中断或双重发送。主应用 healthy，新 Bot 启用数 0；SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 健康接口 200，HTTPS 证书校验通过，Mihomo inactive。本次无迁移，未创建恢复点。
+
+- 2026-12-22：Ubuntu 经校验的 Git bundle 快进至 `e63d179b13a0`，用 DaoCloud、npmmirror、腾讯云 PyPI 构建并仅更新主应用。QQ 指令代码已上线，旧配置启动时补列。绑定私聊或绑定群内 @Bot 可通过 `/待办` 查询全部未完成周待办，扩展入口见 `backend/app/qq_bot_commands.py` 和 `docs/qq-bot.md`。QQ 相关 16 项模拟回归、Ruff、前端类型检查和生产构建通过。新指令和新推送开关均保持关闭；独立推送仍运行旧镜像 `9be1aa026d8b`。主应用 healthy，SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 健康接口 200，HTTPS 证书校验通过，Mihomo inactive。本次无迁移，未创建恢复点；真实 QQ 指令待验收。

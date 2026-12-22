@@ -130,10 +130,11 @@ def serialize_records(db: Session, records: list[Record]) -> dict[str, dict[str,
             | (RecordRelation.to_record_id.in_(record_ids))
         )
     ).all()
+    selected_ids = set(record_ids)
     for relation in relation_rows:
-        if relation.from_record_id in record_ids:
+        if relation.from_record_id in selected_ids:
             related_record_ids[relation.from_record_id].append(relation.to_record_id)
-        if relation.to_record_id in record_ids:
+        if relation.to_record_id in selected_ids:
             related_record_ids[relation.to_record_id].append(relation.from_record_id)
 
     stage_ids = {record.stage_id for record in records if record.stage_id}
@@ -171,8 +172,8 @@ def serialize_records(db: Session, records: list[Record]) -> dict[str, dict[str,
             values_by_record[row.record_id].append(
                 {"axis": row.axis, "value": float(row.value), "unit": row.unit}
             )
-        for record_id, values in values_by_record.items():
-            details[record_id]["values"] = values
+        for record_id in measurement_ids:
+            details[record_id]["values"] = values_by_record[record_id]
 
     vendors = {
         vendor.id: {"id": vendor.id, "name": vendor.name}

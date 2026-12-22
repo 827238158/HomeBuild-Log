@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -15,9 +15,7 @@ from app.analytics import (
     distribution,
     money_trend,
 )
-from app.api.pitfalls import _pitfall_json
-from app.auth import CurrentUser, require_user
-from app.db import create_session_factory
+from app.api.dependencies import User, open_session
 from app.domain_models import (
     DEFAULT_PROJECT_ID,
     Material,
@@ -30,6 +28,7 @@ from app.domain_models import (
 )
 from app.ledger_rules import is_effective_ledger
 from app.models import SourceEntry
+from app.pitfall_service import pitfall_json
 from app.projections import (
     effective_date,
     list_project_records,
@@ -39,11 +38,6 @@ from app.projections import (
 from app.topic_models import IssueActivity, Topic
 
 router = APIRouter(tags=["views"])
-User = Annotated[CurrentUser, Depends(require_user)]
-
-
-def _db(request: Request) -> Session:
-    return create_session_factory(request.app.state.engine)()
 
 
 def _relations(db: Session) -> list[RecordRelation]:
@@ -125,7 +119,7 @@ def timeline(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records, serialized = _filtered_records(
             db,
@@ -209,7 +203,7 @@ def ledger_summary(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records = list_project_records(db)
         serialized = serialize_records(db, records)
@@ -288,7 +282,7 @@ def issues_board(
     status: str | None = None,
     severity: str | None = None,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records = list_project_records(db)
         serialized = serialize_records(db, records)
@@ -342,7 +336,7 @@ def issues_board(
 
 @router.get("/spaces/{space_id}/archive")
 def space_archive(space_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         spaces = list(
             db.scalars(
@@ -469,7 +463,7 @@ def search(
 ) -> dict[str, Any]:
     if not q and not any([record_type, space_id, stage_id, status, date_from, date_to]):
         raise HTTPException(status_code=400, detail="请输入关键词或至少选择一个筛选条件。")
-    db = _db(request)
+    db = open_session(request)
     try:
         records, serialized = _filtered_records(
             db,
@@ -536,7 +530,7 @@ def search(
                             "excerpt": _search_excerpt(row.content, q or "")}
                            for row in item.resolutions if contains(row.content)]
                 if contains(item.description) or matches:
-                    pitfalls.append({**_pitfall_json(item, db), "search_matches": matches})
+                    pitfalls.append({**pitfall_json(item, db), "search_matches": matches})
             sources = [
                 {
                     "id": item.id,

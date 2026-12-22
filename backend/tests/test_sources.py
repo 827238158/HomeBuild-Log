@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import io
 import json
-import tempfile
 from datetime import datetime
-from pathlib import Path
 
 from app.core.config import _hash_password
 from app.core.paths import build_storage_paths
 from tests.record_context import record_context
+from tests.runtime import resources, temporary_root
 from tests.versioned_client import VersionedTestClient as TestClient
 
 
@@ -18,7 +17,7 @@ def _make_client() -> TestClient:
     from app.db import Base
     from app.main import create_app
 
-    tmp_root = Path(tempfile.mkdtemp())
+    tmp_root = temporary_root()
     paths = build_storage_paths(tmp_root)
     paths.config.mkdir(parents=True, exist_ok=True)
 
@@ -33,8 +32,7 @@ def _make_client() -> TestClient:
     app = create_app(storage_paths=paths, secrets=secrets)
 
     client = TestClient(app)
-    with client:
-        pass
+    resources.enter_context(client)
 
     # 创建表用于测试（等价于 alembic upgrade head，但不依赖 alembic 命令行）
     from app.db import create_database_engine
@@ -130,7 +128,7 @@ class TestSourcesAPI:
         assert response.status_code == 404
 
     def test_source_requires_auth(self):
-        tmp_root = Path(tempfile.mkdtemp())
+        tmp_root = temporary_root()
         paths = build_storage_paths(tmp_root)
         paths.config.mkdir(parents=True, exist_ok=True)
 
@@ -147,8 +145,7 @@ class TestSourcesAPI:
         secrets = SecretsConfig(paths.config)
         app = create_app(storage_paths=paths, secrets=secrets)
         client = TestClient(app)
-        with client:
-            pass
+        resources.enter_context(client)
 
         response = client.post("/api/v1/sources", json={"original_text": "test"})
         assert response.status_code == 401

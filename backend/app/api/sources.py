@@ -4,19 +4,18 @@ import hashlib
 import mimetypes
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import User, open_session
 from app.audit import log_audit
-from app.auth import CurrentUser, require_user
 from app.core.paths import StoragePaths
-from app.db import create_session_factory
 from app.domain_models import (
     DEFAULT_PROJECT_ID,
     CandidateBundle,
@@ -98,12 +97,6 @@ class SourceDeletionResult(SourceDeletionImpact):
     file_cleanup_warnings: list[str] = Field(default_factory=list)
 
 
-def _get_db(request: Request) -> Session:
-    engine = request.app.state.engine
-    factory = create_session_factory(engine)
-    return factory()
-
-
 def _now() -> datetime:
     return datetime.now(tz=UTC)
 
@@ -178,9 +171,9 @@ def _deletion_context(db: Session, source_id: str) -> dict[str, Any]:
 def create_source(
     request: Request,
     body: SourceCreate,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> SourceResponse:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         if db.get(Project, DEFAULT_PROJECT_ID) is None:
             db.add(Project(id=DEFAULT_PROJECT_ID, name="我的装修", is_active=True))
@@ -213,11 +206,11 @@ def create_source(
 @router.get("/sources", response_model=list[SourceResponse])
 def list_sources(
     request: Request,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
     limit: int = 100,
     offset: int = 0,
 ) -> list[SourceResponse]:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         rows = list(db.execute(
             select(SourceEntryModel)
@@ -290,9 +283,9 @@ def list_sources(
 def read_source(
     source_id: str,
     request: Request,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> SourceDetailResponse:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         entry = db.get(SourceEntryModel, source_id)
         if entry is None:
@@ -307,9 +300,9 @@ def update_source(
     source_id: str,
     request: Request,
     body: SourceUpdate,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> SourceResponse:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         source = _source_or_404(db, source_id)
         fields = body.model_dump(exclude_unset=True)
@@ -368,9 +361,9 @@ def update_source(
 def get_source_deletion_impact(
     source_id: str,
     request: Request,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> SourceDeletionImpact:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         _source_or_404(db, source_id)
         context = _deletion_context(db, source_id)
@@ -383,9 +376,9 @@ def get_source_deletion_impact(
 def delete_source(
     source_id: str,
     request: Request,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> SourceDeletionResult:
-    db = _get_db(request)
+    db = open_session(request)
     cleanup_paths: set[str] = set()
     try:
         source = _source_or_404(db, source_id)
@@ -567,9 +560,9 @@ def delete_source(
 def read_attachment_content(
     attachment_id: str,
     request: Request,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
 ) -> FileResponse:
-    db = _get_db(request)
+    db = open_session(request)
     try:
         attachment = db.get(AttachmentModel, attachment_id)
         if attachment is None:
@@ -597,7 +590,7 @@ def read_attachment_content(
 async def upload_attachment(
     request: Request,
     file: UploadFile,
-    user: Annotated[CurrentUser, Depends(require_user)],
+    user: User,
     source_id: str | None = None,
 ) -> AttachmentResponse:
     if file.content_type not in _ALLOWED_TYPES:
@@ -628,7 +621,7 @@ async def upload_attachment(
     if not target.exists():
         target.write_bytes(content)
 
-    db = _get_db(request)
+    db = open_session(request)
     try:
         attachment = AttachmentModel(
             source_id=source_id,

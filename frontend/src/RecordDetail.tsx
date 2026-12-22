@@ -1,6 +1,7 @@
+import type { RecordType } from './recordConfig'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { defaultPayload, payloadForSave, RecordEditFields, type RecordType } from './DomainWorkspace'
+import { defaultPayload, payloadForSave, RecordEditFields } from './RecordEditFields'
 import { listIssueActivities, appendIssueActivity, type IssueActivity, getRecord, getSource, listRelations, listRecordAudit, listSpaces, listRecords, listEntities, createRecord, updateRecord, deleteRecord, reviewRecordSource, type ProjectionRecord, type SourceDetail, type AuditEntry, type DomainRecord, type SpaceEntry, type NamedEntity } from './domainApi'
 import { recordStatusLabel, recordTypeLabels } from './recordLabels'
 import { beijingToday, formatCalendarDate, formatBeijingDateTime } from './time'

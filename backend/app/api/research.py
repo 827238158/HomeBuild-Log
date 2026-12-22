@@ -8,14 +8,12 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import User, open_session
 from app.api.domain import (
-    User,
     _create_record_in_session,
     _current_project,
-    _db,
     _get_record,
     _now,
-    _record_json,
     _replace_associations,
     _replace_record_relations,
     _validate_record_refs,
@@ -29,6 +27,7 @@ from app.domain_models import (
     ResearchEntry,
 )
 from app.models import SourceEntry
+from app.projections import serialize_records
 from app.record_schemas import ResearchCreate, reject_conclusion_writes
 from app.record_version import bump_record_version
 from app.topic_service import replace_record_topics
@@ -85,27 +84,39 @@ def _topic(db: Session, record_id: str) -> Record:
     return item
 
 
-def _serialize(db: Session, item: Record) -> dict[str, Any]:
-    result = _record_json(db, item)
-    # 主题列表展示真实创建与最近更新时间，不能依赖通用审计快照的字段。
-    result["created_at"] = item.created_at
-    result["updated_at"] = item.updated_at
+def _serialize_topics(db: Session, records: list[Record]) -> list[dict[str, Any]]:
+    topics = serialize_records(db, records)
+    if not topics:
+        return []
+    for record in records:
+        item = topics[record.id]
+        item["created_at"] = record.created_at
+        item["updated_at"] = record.updated_at
+        item["entries"] = []
+        item["conclusion_history"] = []
     entries = db.scalars(select(ResearchEntry).where(
-        ResearchEntry.record_id == item.id
-    ).order_by(ResearchEntry.research_date, ResearchEntry.created_at, ResearchEntry.id)).all()
+        ResearchEntry.record_id.in_(list(topics))
+    ).order_by(ResearchEntry.research_date, ResearchEntry.created_at, ResearchEntry.id))
+    for entry in entries:
+        topics[entry.record_id]["entries"].append({
+            "id": entry.id, "record_id": entry.record_id, "research_date": entry.research_date,
+            "content": entry.content, "sources": entry.sources,
+            "uncertainties": entry.uncertainties,
+            "created_at": entry.created_at,
+        })
     history = db.scalars(select(ResearchConclusion).where(
-        ResearchConclusion.record_id == item.id
-    ).order_by(ResearchConclusion.created_at, ResearchConclusion.id)).all()
-    result["entries"] = [{
-        "id": row.id, "record_id": row.record_id, "research_date": row.research_date,
-        "content": row.content, "sources": row.sources, "uncertainties": row.uncertainties,
-        "created_at": row.created_at,
-    } for row in entries]
-    result["conclusion_history"] = [{
-        "id": row.id, "record_id": row.record_id, "conclusion": row.conclusion,
-        "reason": row.reason, "entry_id": row.entry_id, "created_at": row.created_at,
-    } for row in history]
-    return result
+        ResearchConclusion.record_id.in_(list(topics))
+    ).order_by(ResearchConclusion.created_at, ResearchConclusion.id))
+    for row in history:
+        topics[row.record_id]["conclusion_history"].append({
+            "id": row.id, "record_id": row.record_id, "conclusion": row.conclusion,
+            "reason": row.reason, "entry_id": row.entry_id, "created_at": row.created_at,
+        })
+    return list(topics.values())
+
+
+def _serialize(db: Session, item: Record) -> dict[str, Any]:
+    return _serialize_topics(db, [item])[0]
 
 
 @router.get("")
@@ -113,7 +124,7 @@ def list_topics(
     request: Request, user: User,
     state: Literal["all", "collecting", "comparing", "archived"] = "all",
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records = db.scalars(select(Record).where(
             Record.project_id == DEFAULT_PROJECT_ID, Record.record_type == "research",
@@ -123,8 +134,10 @@ def list_topics(
             key: sum(effective_record_status(row.record_type, row.status) == key for row in records)
             for key in ("collecting", "comparing", "archived")
         }}
-        items = [_serialize(db, row) for row in records if state == "all"
-                 or effective_record_status(row.record_type, row.status) == state]
+        items = _serialize_topics(db, [
+            row for row in records
+            if state == "all" or effective_record_status(row.record_type, row.status) == state
+        ])
         return {"items": items, "summary": summary}
     finally:
         db.close()
@@ -132,7 +145,7 @@ def list_topics(
 
 @router.post("", status_code=201)
 def create_topic(request: Request, body: TopicInput, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _current_project(db)
         title = _required(body.title, "调研问题")
@@ -161,7 +174,7 @@ def create_topic(request: Request, body: TopicInput, user: User) -> dict[str, An
 
 @router.get("/{record_id}")
 def get_topic(record_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         return _serialize(db, _topic(db, record_id))
     finally:
@@ -172,10 +185,10 @@ def get_topic(record_id: str, request: Request, user: User) -> dict[str, Any]:
 def update_topic(
     record_id: str, request: Request, body: TopicUpdate, user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         item = _topic(db, record_id)
-        before = _record_json(db, item)
+        before = serialize_records(db, [item])[item.id]
         payload = body.model_dump(exclude_unset=True)
         bump_record_version(db, item, payload.pop("expected_version"))
         if "title" in payload:
@@ -204,7 +217,7 @@ def update_topic(
 def append_entry(
     record_id: str, request: Request, body: EntryInput, user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         item = _topic(db, record_id)
         if item.status == "archived":

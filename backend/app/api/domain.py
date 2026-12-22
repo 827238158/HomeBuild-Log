@@ -10,7 +10,7 @@ from unicodedata import normalize
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import delete, func, insert, select, text, update
@@ -18,11 +18,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api.dependencies import User, open_session
 from app.audit import log_audit as _write_audit
-from app.auth import CurrentUser, require_user
 from app.candidate_fields import candidate_validation_message, normalize_measurement_role
-from app.core.constants import DETAIL_MODELS, DETAIL_RENAMES_TO_DB, effective_record_status
-from app.db import create_session_factory
+from app.core.constants import DETAIL_MODELS, DETAIL_RENAMES_TO_DB, TYPE_LABELS
 from app.domain_models import (
     DEFAULT_PROJECT_ID,
     DEFAULT_ROOT_SPACE_ID,
@@ -43,7 +42,7 @@ from app.domain_models import (
     record_sources,
     record_spaces,
 )
-from app.ledger_refunds import payment_refund_totals, refund_projection
+from app.ledger_refunds import payment_refund_totals
 from app.ledger_rules import LEDGER_DIRECTION_BY_KIND, valid_statuses_for_ledger_kind
 from app.local_suggestions import suggest_from_text
 from app.models import Attachment, AuditEntry, SourceEntry
@@ -51,10 +50,9 @@ from app.projections import serialize_records
 from app.record_schemas import DirectRecordCreate, RecordCreate, RecordUpdate
 from app.record_version import bump_record_version
 from app.topic_models import RecordTopic, Topic
-from app.topic_service import get_record_topic_ids, log_issue_status, replace_record_topics
+from app.topic_service import log_issue_status, replace_record_topics
 
 router = APIRouter(tags=["domain"])
-User = Annotated[CurrentUser, Depends(require_user)]
 RECORD_CREATE_ADAPTER = TypeAdapter(RecordCreate)
 
 COMMON_FIELDS = {
@@ -75,10 +73,6 @@ ASSOCIATION_FIELDS = {
     "attachment_ids",
     "related_record_ids",
 }
-
-
-def _db(request: Request) -> Session:
-    return create_session_factory(request.app.state.engine)()
 
 
 def _now() -> datetime:
@@ -211,7 +205,7 @@ class PaymentRefundCreate(BaseModel):
 
 @router.get("/projects/current")
 def get_current_project(request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         project = _current_project(db)
         return {"id": project.id, "name": project.name, "is_active": project.is_active}
@@ -221,7 +215,7 @@ def get_current_project(request: Request, user: User) -> dict[str, Any]:
 
 @router.patch("/projects/current")
 def update_current_project(request: Request, body: ProjectUpdate, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         project = _current_project(db)
         before = {"name": project.name}
@@ -333,7 +327,7 @@ def _space_json(space: Space) -> dict[str, Any]:
 
 @router.get("/spaces")
 def list_spaces(request: Request, user: User) -> list[dict[str, Any]]:
-    db = _db(request)
+    db = open_session(request)
     try:
         rows = db.execute(
             select(Space).where(Space.project_id == DEFAULT_PROJECT_ID)
@@ -379,7 +373,7 @@ def _new_space(db: Session, body: SpaceInput) -> dict[str, Any]:
 
 @router.post("/spaces", status_code=201)
 def create_space(request: Request, body: SpaceInput, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         _current_project(db)
@@ -392,7 +386,7 @@ def create_space(request: Request, body: SpaceInput, user: User) -> dict[str, An
 
 @router.patch("/spaces/{space_id}")
 def update_space(space_id: str, request: Request, body: SpaceUpdate, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         space = db.get(Space, space_id)
@@ -434,7 +428,7 @@ def _another_root_house_exists(db: Session, space_id: str) -> bool:
 
 @router.delete("/spaces/{space_id}", status_code=204)
 def delete_space(space_id: str, request: Request, user: User) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         space = db.get(Space, space_id)
@@ -506,7 +500,7 @@ def _entity_json(entity: Any, entity_type: str) -> dict[str, Any]:
 
 
 def _list_entities(entity_type: str, request: Request) -> list[dict[str, Any]]:
-    db = _db(request)
+    db = open_session(request)
     try:
         model = ENTITY_MODELS[entity_type]
         rows = db.execute(
@@ -533,7 +527,7 @@ def _new_entity(db: Session, entity_type: str, body: NamedEntityInput) -> dict[s
 
 
 def _create_entity(entity_type: str, request: Request, body: NamedEntityInput) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         _current_project(db)
@@ -547,7 +541,7 @@ def _create_entity(entity_type: str, request: Request, body: NamedEntityInput) -
 def _update_entity(
     entity_type: str, entity_id: str, request: Request, body: NamedEntityUpdate
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         model = ENTITY_MODELS[entity_type]
@@ -576,7 +570,7 @@ def _entity_reference_exists(db: Session, entity_type: str, entity_id: str) -> b
 
 
 def _delete_entity(entity_type: str, entity_id: str, request: Request) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         model = ENTITY_MODELS[entity_type]
@@ -721,7 +715,7 @@ def merge_archive(
 ) -> dict[str, Any]:
     if body.source_id == body.target_id:
         raise HTTPException(status_code=409, detail="请选择另一份档案作为保留档案。")
-    db = _db(request)
+    db = open_session(request)
     try:
         _lock_archive_write(db)
         model = Space if archive_type == "spaces" else ENTITY_MODELS[archive_type]
@@ -812,7 +806,7 @@ def _vendor_refund_groups(db: Session, record_ids: list[str]) -> dict[str, set[s
 def list_archive_split_records(
     archive_type: ArchiveType, source_id: str, request: Request, user: User,
 ) -> list[dict[str, Any]]:
-    with _db(request) as db:
+    with open_session(request) as db:
         _split_source(db, archive_type, source_id)
         records = _archive_split_records(db, archive_type, source_id)
         record_ids = {record.id for record in records}
@@ -850,7 +844,7 @@ def split_archive(
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
         raise HTTPException(status_code=422, detail=errors) from exc
 
-    with _db(request) as db:
+    with open_session(request) as db:
         _lock_archive_write(db)
         source = _split_source(db, archive_type, source_id)
         records = {record.id: record.version for record in _archive_split_records(
@@ -1089,85 +1083,8 @@ def _replace_measurements(db: Session, record_id: str, values: list[dict[str, An
         db.add(MeasurementValue(record_id=record_id, ordinal=ordinal, **value))
 
 
-def _source_refs(db: Session, record_id: str) -> list[dict[str, Any]]:
-    rows = db.execute(
-        select(
-            record_sources.c.source_id,
-            record_sources.c.evidence_excerpt,
-            record_sources.c.source_revision,
-            SourceEntry.revision.label("current_revision"),
-        )
-        .join(SourceEntry, SourceEntry.id == record_sources.c.source_id)
-        .where(record_sources.c.record_id == record_id)
-    ).all()
-    return [
-        {
-            "source_id": row.source_id,
-            "evidence_excerpt": row.evidence_excerpt,
-            "source_revision": row.source_revision,
-            "needs_review": row.source_revision < row.current_revision,
-        }
-        for row in rows
-    ]
-
-
-def _association_ids(db: Session, table: Any, column: str, record_id: str) -> list[str]:
-    return list(
-        db.execute(select(getattr(table.c, column)).where(table.c.record_id == record_id)).scalars()
-    )
-
-
 def _record_json(db: Session, record: Record) -> dict[str, Any]:
-    detail_model = DETAIL_MODELS[record.record_type]
-    detail = db.get(detail_model, record.id)
-    detail_values = {
-        column.name: getattr(detail, column.name)
-        for column in detail_model.__table__.columns
-        if column.name != "record_id"
-    }
-
-
-    reverse = {
-        value: key
-        for key, value in DETAIL_RENAMES_TO_DB.get(record.record_type, {}).items()
-    }
-    detail_values = {reverse.get(key, key): value for key, value in detail_values.items()}
-    if record.record_type == "ledger" and detail_values.get("ledger_kind") == "payment":
-        detail_values.update(refund_projection(
-            detail_values.get("amount_minor"),
-            payment_refund_totals(db, [record.id]).get(record.id, 0),
-        ))
-    if record.record_type == "measurement":
-        values = db.execute(
-            select(MeasurementValue)
-            .where(MeasurementValue.record_id == record.id)
-            .order_by(MeasurementValue.ordinal)
-        ).scalars()
-        detail_values["values"] = [
-            {"axis": item.axis, "value": float(item.value), "unit": item.unit} for item in values
-        ]
-    return {
-        "id": record.id,
-        "version": record.version,
-        "project_id": record.project_id,
-        "record_type": record.record_type,
-        "title": record.title,
-        "description": record.description,
-        "occurred_date": record.occurred_date,
-        "original_time_text": record.original_time_text,
-        "timezone": record.timezone,
-        "stage_id": record.stage_id,
-        "status": effective_record_status(record.record_type, record.status),
-        "archived_at": record.archived_at,
-        "source_refs": _source_refs(db, record.id),
-        "space_ids": _association_ids(db, record_spaces, "space_id", record.id),
-        "material_ids": _association_ids(db, record_materials, "material_id", record.id),
-        "participant_ids": _association_ids(db, record_participants, "participant_id", record.id),
-        "attachment_ids": _association_ids(db, record_attachments, "attachment_id", record.id),
-        "related_record_ids": _related_record_ids(db, record.id),
-        "topic_ids": get_record_topic_ids(db, record.id),
-        **detail_values,
-    }
+    return serialize_records(db, [record])[record.id]
 
 
 def _source_origin_key(prefix: str, source: SourceEntry, key: str) -> str:
@@ -1233,7 +1150,7 @@ def _create_record_in_session(
 
 @router.post("/records", status_code=status.HTTP_201_CREATED)
 def create_record(request: Request, body: RecordCreate, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _current_project(db)
         record = _create_record_in_session(db, body)
@@ -1249,7 +1166,7 @@ def create_record(request: Request, body: RecordCreate, user: User) -> dict[str,
 
 @router.post("/records/direct", status_code=status.HTTP_201_CREATED)
 def create_direct_record(request: Request, body: DirectRecordCreate, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _current_project(db)
         if not body.title.strip():
@@ -1330,7 +1247,8 @@ def _validate_refund_update(
         if "occurred_date" in payload and "payment_date" in payload:
             if payload["occurred_date"] != payload["payment_date"]:
                 raise HTTPException(status_code=422, detail="退款发生日期与交易日期必须一致。")
-        when = payload.get("occurred_date", payload.get("payment_date", before["occurred_date"]))
+        # 未改日期时沿用模型中的 date，读取投影中的日期已经是 ISO 字符串。
+        when = payload.get("occurred_date", payload.get("payment_date", record.occurred_date))
         if when is None:
             raise HTTPException(status_code=422, detail="请填写退款日期。")
         payload["occurred_date"] = payload["payment_date"] = when
@@ -1376,7 +1294,7 @@ def _refund_topics(db: Session, payment_id: str) -> tuple[list[str], list[str]]:
 
 @router.get("/records/{payment_id}/refunds")
 def list_payment_refunds(payment_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         payment = _payment_for_refund(db, payment_id)
         refunds = _linked_refunds(db, payment.id)
@@ -1393,7 +1311,7 @@ def list_payment_refunds(payment_id: str, request: Request, user: User) -> dict[
 def create_payment_refund(
     payment_id: str, request: Request, body: PaymentRefundCreate, user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     claimed_payment = False
     try:
         payment = _payment_for_refund(db, payment_id)
@@ -1508,7 +1426,7 @@ def create_payment_refund(
 
 @router.get("/sources/{source_id}/suggestions")
 def get_local_suggestions(source_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         source = db.get(SourceEntry, source_id)
         if source is None or source.project_id != DEFAULT_PROJECT_ID:
@@ -1535,7 +1453,7 @@ def confirm_local_suggestions(
     body: SuggestionConfirmRequest,
     user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         source = db.get(SourceEntry, source_id)
         if source is None or source.project_id != DEFAULT_PROJECT_ID:
@@ -1636,11 +1554,12 @@ def confirm_local_suggestions(
             )
 
         db.flush()
+        projections = serialize_records(db, [key_to_record[key] for key in selected_keys])
         records_result = [
             {
                 "key": key,
                 "created": key in created_keys,
-                "record": _record_json(db, key_to_record[key]),
+                "record": projections[key_to_record[key].id],
             }
             for key in selected_keys
         ]
@@ -1662,8 +1581,10 @@ def list_records(
     include_archived: bool = False,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    q: str = "",
+    ids: Annotated[list[str] | None, Query(max_length=500)] = None,
 ) -> list[dict[str, Any]]:
-    db = _db(request)
+    db = open_session(request)
     try:
         stmt = select(Record).where(Record.project_id == DEFAULT_PROJECT_ID)
         if record_type:
@@ -1672,10 +1593,20 @@ def list_records(
             stmt = stmt.where(Record.archived_at.is_(None))
         if source_id:
             stmt = stmt.join(record_sources).where(record_sources.c.source_id == source_id)
-        rows = db.execute(
-            stmt.order_by(Record.created_at.desc()).limit(limit).offset(offset)
-        ).scalars()
-        return [_record_json(db, row) for row in rows]
+        if ids is not None:
+            stmt = stmt.where(Record.id.in_(ids))
+        if keyword := q.strip():
+            matching_types = [key for key, label in TYPE_LABELS.items() if keyword in label]
+            stmt = stmt.where(
+                Record.title.icontains(keyword, autoescape=True)
+                | Record.description.icontains(keyword, autoescape=True)
+                | Record.record_type.in_(matching_types)
+            )
+        # 同一时间创建的批量记录也需要稳定的跨页排序。
+        rows = db.scalars(
+            stmt.order_by(Record.created_at.desc(), Record.id.desc()).limit(limit).offset(offset)
+        )
+        return list(serialize_records(db, list(rows)).values())
     finally:
         db.close()
 
@@ -1689,7 +1620,7 @@ def _get_record(db: Session, record_id: str) -> Record:
 
 @router.get("/records/{record_id}")
 def get_record(record_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         record = _get_record(db, record_id)
         # 详情与核心视图复用同一投影，避免空间、材料名称只在部分页面可见。
@@ -1702,7 +1633,7 @@ def get_record(record_id: str, request: Request, user: User) -> dict[str, Any]:
 def update_record(
     record_id: str, request: Request, body: RecordUpdate, user: User
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         record = _get_record(db, record_id)
         if body.record_type != record.record_type:
@@ -1825,7 +1756,7 @@ def _release_candidate_record(db: Session, record_id: str) -> None:
 @router.delete("/records/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_record(record_id: str, request: Request, user: User,
                   expected_version: int = Query(ge=1)) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
         record = _get_record(db, record_id)
         before = _record_json(db, record)
@@ -1870,7 +1801,7 @@ def delete_record(record_id: str, request: Request, user: User,
 
 def _set_archived(record_id: str, request: Request, archived: bool,
                   expected_version: int) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         record = _get_record(db, record_id)
         before = _record_json(db, record)
@@ -1911,7 +1842,7 @@ def review_record_source(
     request: Request,
     user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         record = _get_record(db, record_id)
         source = db.get(SourceEntry, source_id)
@@ -1954,7 +1885,7 @@ def review_record_source(
 def list_relations(
     request: Request, user: User, record_id: str | None = None
 ) -> list[dict[str, Any]]:
-    db = _db(request)
+    db = open_session(request)
     try:
         stmt = select(RecordRelation).where(RecordRelation.project_id == DEFAULT_PROJECT_ID)
         if record_id:
@@ -1978,7 +1909,7 @@ def list_relations(
 
 @router.post("/record-relations", status_code=201)
 def create_relation(request: Request, body: RelationInput, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         from_record = _get_record(db, body.from_record_id)
         to_record = _get_record(db, body.to_record_id)
@@ -2014,7 +1945,7 @@ def create_relation(request: Request, body: RelationInput, user: User) -> dict[s
 
 @router.delete("/record-relations/{relation_id}", status_code=204)
 def delete_relation(relation_id: str, request: Request, user: User) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
         relation = db.get(RecordRelation, relation_id)
         if relation is None or relation.project_id != DEFAULT_PROJECT_ID:

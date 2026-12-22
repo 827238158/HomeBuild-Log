@@ -7,8 +7,8 @@ import { beijingToday } from './time'
 import { HttpError } from './http'
 
 vi.mock('./domainApi', () => ({ listIssueActivities: vi.fn(), appendIssueActivity: vi.fn(), getRecord: vi.fn(), getSource: vi.fn(), listRelations: vi.fn(), listRecordAudit: vi.fn(), listSpaces: vi.fn(), listRecords: vi.fn(), listEntities: vi.fn(), createRecord: vi.fn(), updateRecord: vi.fn(), deleteRecord: vi.fn(), reviewRecordSource: vi.fn(), listLedgerRefunds: vi.fn(), registerLedgerRefund: vi.fn() }))
-vi.mock('./DomainWorkspace', async importOriginal => {
-  const original = await importOriginal<typeof import('./DomainWorkspace')>()
+vi.mock('./RecordEditFields', async importOriginal => {
+  const original = await importOriginal<typeof import('./RecordEditFields')>()
   return { ...original, RecordEditFields: ({ payload, onChange, requireContext, lockLedgerIdentity }: { payload: Record<string, unknown>; onChange: (field: string, value: unknown) => void; requireContext?: boolean; lockLedgerIdentity?: boolean }) => <><output data-testid="draft">{JSON.stringify(payload)}</output><output data-testid="context-required">{String(requireContext)}</output><output data-testid="ledger-locked">{String(lockLedgerIdentity)}</output><button onClick={() => onChange('values', [{ axis: '净宽', value: 898, unit: 'mm' }])}>输入新尺寸</button><button onClick={() => onChange('space_ids', ['kitchen'])}>选择复测空间</button><button onClick={() => onChange('stage_id', 'tile')}>选择复测阶段</button></> }
 })
 const record = { id: 'old', record_type: 'measurement', title: '门洞', status: 'active', description: '旧说明', occurred_date: '2020-01-01', original_time_text: null, created_at: '2020-01-01T00:00:00Z', object_name: '厨房门洞', measurement_role: 'site_measurement', values: [{ axis: '净宽', value: 900, unit: 'mm' }], measured_at: '2020-01-01T00:00:00Z', method: '卷尺', approximate: true, tolerance_text: '完成面', source_refs: [{ source_id: 'source', source_revision: 1, evidence_excerpt: null, needs_review: false }], archived_at: null, space_ids: ['kitchen'], material_ids: ['wood'], participant_ids: [], spaces: [], materials: [], participants: [], attachment_ids: [], stage_id: 'tile' }

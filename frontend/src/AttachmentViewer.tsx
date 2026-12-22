@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AttachmentEntry } from './domainApi'
-import { API_BASE } from './config'
-import { authHeaders, HttpError, UNAUTHORIZED_EVENT } from './http'
-import { clearToken } from './token'
+import { HttpError, requestResponse } from './http'
 
 export function AttachmentViewer({ attachment }: { attachment: AttachmentEntry }) {
   const [url, setUrl] = useState('')
@@ -22,19 +20,20 @@ export function AttachmentViewer({ attachment }: { attachment: AttachmentEntry }
     request.current = controller
     try {
       // 令牌只放请求头；附件通过短期 blob URL 展示，不出现在地址或日志中。
-      const response = await fetch(`${API_BASE}/attachments/${encodeURIComponent(attachment.id)}/content`, { headers: authHeaders(), signal: controller.signal })
-      if (!mounted.current || controller.signal.aborted) return
-      if (!response.ok) {
-        if (response.status === 401) { clearToken(); window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) }
-        const body = await response.json().catch(() => ({})) as { detail?: string }
-        throw new HttpError(body.detail || '附件读取失败，请重试。', response.status, `HTTP_${response.status}`)
-      }
+      const response = await requestResponse(`/attachments/${encodeURIComponent(attachment.id)}/content`, { signal: controller.signal })
       const blob = await response.blob()
       if (!mounted.current) return
       const next = URL.createObjectURL(blob)
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
       objectUrl.current = next; setUrl(next)
-    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : '附件读取失败，请重试。') }
+    } catch (failure) {
+      if (!mounted.current) return
+      if (failure instanceof HttpError && typeof failure.detail === 'string' && failure.detail.trim()) {
+        setError(failure.detail)
+      } else {
+        setError(failure instanceof Error ? failure.message : '附件读取失败，请重试。')
+      }
+    }
     finally { if (mounted.current) setBusy(false) }
   }
   return <div className="attachment-viewer">

@@ -1,3 +1,4 @@
+import { recordsById, useRecordPages } from './RecordPages'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { listEntities, listRecords, listSpaces, type DomainRecord } from './domainApi'
@@ -53,25 +54,51 @@ export function useAssociationOptions(enabled = true) {
   return { entities, records, loading, error, retry }
 }
 
-export function AssociationMultiSelect({ label, selectedIds, options, onChange, disabled = false, searchable = false, required = false }: {
-  label: string; selectedIds: string[]; options: AssociationOption[]; onChange: (ids: string[]) => void; disabled?: boolean; searchable?: boolean; required?: boolean
+const emptyRecords: DomainRecord[] = []
+
+export function AssociationMultiSelect({ label, selectedIds, options = [], onChange, disabled = false, recordSearch, required = false }: {
+  label: string; selectedIds: string[]; options?: AssociationOption[]; onChange: (ids: string[]) => void; disabled?: boolean; recordSearch?: { initial: DomainRecord[]; topicIds: string[]; currentRecordId?: string }; required?: boolean
 }) {
   const rootRef = useRef<HTMLFieldSetElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const searchable = !!recordSearch
   const [query, setQuery] = useState('')
   const { id, open, toggleMenu } = useDropdown({ rootRef, triggerRef, menuRef, disabled })
   const style = useDropdownPosition(triggerRef, open, 320)
   useEffect(() => { if (open && searchable) searchRef.current?.focus({ preventScroll: true }); if (!open) setQuery('') }, [open, searchable])
-  const selected = options.filter(item => selectedIds.includes(item.id))
+  const initial = recordSearch?.initial ?? emptyRecords
+  const page = useRecordPages(initial, query)
+  const missing = JSON.stringify(selectedIds.filter(id => !initial.some(row => row.id === id)))
+  const [extra, setExtra] = useState<DomainRecord[]>([])
+  const [lookupFailed, setLookupFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!searchable || disabled) return
+    let active = true
+    setLookupFailed(false)
+    if (missing === '[]') {
+      setExtra([])
+      return
+    }
+    recordsById(JSON.parse(missing)).then(rows => { if (active) setExtra(rows) })
+      .catch(() => { if (active) setLookupFailed(true) })
+    return () => { active = false }
+  }, [missing, searchable, disabled, retry])
+  const allOptions = recordSearch
+    ? associationRecordOptions([...page.rows, ...extra, ...initial], recordSearch.topicIds, recordSearch.currentRecordId)
+    : options
+  const selected = allOptions.filter(item => selectedIds.includes(item.id))
   const summary = selectedIds.length === 0 ? '请选择（可多选）' : selected.length === selectedIds.length && selected.length <= 2 ? selected.map(item => item.name).join('、') : `已选择 ${selectedIds.length} 项`
-  const filtered = options.filter(item => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const filtered = allOptions.filter(item => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return <fieldset ref={rootRef} className="multi-select-field" disabled={disabled}><legend>{label}{required && <span className="record-associations__required">（必填）</span>}</legend><div className="multi-select-control">
     <button ref={triggerRef} type="button" disabled={disabled} className="multi-select-summary" aria-label={`${label}：${summary}`} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-options` : undefined} onPointerDown={event => event.preventDefault()} onClick={toggleMenu}><span>{summary}</span><DropdownChevron open={open} /></button>
     {open && createPortal(<div ref={menuRef} id={`${id}-options`} role="listbox" aria-label={label} aria-multiselectable="true" aria-required={required || undefined} className="multi-select-options dropdown-portal association-options" style={style}>
       {searchable && <input ref={searchRef} type="search" aria-label={`搜索${label}`} placeholder="搜索类型或标题" value={query} onChange={event => setQuery(event.target.value)} />}
-      <div>{filtered.length ? filtered.map(item => <label key={item.id} role="option" aria-selected={selectedIds.includes(item.id)}><input type="checkbox" aria-label={item.name} checked={selectedIds.includes(item.id)} disabled={disabled} onChange={() => onChange(selectedIds.includes(item.id) ? selectedIds.filter(value => value !== item.id) : [...selectedIds, item.id])} /><span className="multi-select-option__name">{item.name}</span>{item.trailingText && <span className="multi-select-option__meta">{item.trailingText}</span>}</label>) : <span>{query ? '没有匹配的记录' : '暂无可选项'}</span>}</div>
+      {lookupFailed && <button type="button" onClick={() => setRetry(n => n + 1)}>重试读取已选记录</button>}
+      <div>{filtered.length ? filtered.map(item => <label key={item.id} role="option" aria-selected={selectedIds.includes(item.id)}><input type="checkbox" aria-label={item.name} checked={selectedIds.includes(item.id)} disabled={disabled} onChange={() => onChange(selectedIds.includes(item.id) ? selectedIds.filter(value => value !== item.id) : [...selectedIds, item.id])} /><span className="multi-select-option__name">{item.name}</span>{item.trailingText && <span className="multi-select-option__meta">{item.trailingText}</span>}</label>) : page.loading || page.error ? null : <span>{query ? '没有匹配的记录' : '暂无可选项'}</span>}</div>
+      {page.controls}
     </div>, document.body)}
   </div></fieldset>
 }
@@ -116,7 +143,6 @@ export function RecordAssociations({ payload, onChange, entities, records, curre
     ['人员', associationIds(payload.participant_ids).length], ['记录关联', associationIds(payload.related_record_ids).length],
     ['本批关联', associationIds(payload.related_candidate_keys).length],
   ].filter(([, count]) => Number(count) > 0).map(([name, count]) => `${count} 个${name}`)
-  const options = associationRecordOptions(records, associationIds(payload.topic_ids), currentRecordId)
   const archiveDisabled = disabled || loading || !!optionsError
   const supplementaryDisabled = archiveDisabled || (!inline && !expanded)
   const contextFields = <>
@@ -136,7 +162,7 @@ export function RecordAssociations({ payload, onChange, entities, records, curre
         {!hideParticipants && <ArchivePicker type="participants" label={participantLabel} value={associationIds(payload.participant_ids)} options={entities.participants} onChange={ids => onChange('participant_ids', ids)} disabled={supplementaryDisabled} />}
       </div>
       <h4>关联具体记录</h4>
-      <AssociationMultiSelect label="关联记录（可选）" selectedIds={associationIds(payload.related_record_ids)} options={options} onChange={ids => onChange('related_record_ids', ids)} disabled={disabled || loading || !!optionsError} searchable />
+      <AssociationMultiSelect label="关联记录（可选）" selectedIds={associationIds(payload.related_record_ids)} recordSearch={{ initial: records, topicIds: associationIds(payload.topic_ids), currentRecordId }} onChange={ids => onChange('related_record_ids', ids)} disabled={disabled || loading || !!optionsError} />
       {children}
     </div>
   </section>

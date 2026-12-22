@@ -1,9 +1,10 @@
+import { DomainWorkspace } from './DomainWorkspace'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEffect, useState } from 'react'
 
 import * as api from './domainApi'
-import { defaultPayload, DomainWorkspace, normalizeMeasurementValues, payloadForSave } from './DomainWorkspace'
+import { defaultPayload, normalizeMeasurementValues, payloadForSave } from './RecordEditFields'
 import { confirmNavigation } from './navigationGuard'
 import { transcribeAudio } from './api'
 import { startVoiceRecording } from './voiceAudio'

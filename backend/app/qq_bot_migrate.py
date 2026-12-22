@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app.core.paths import get_storage_paths
-from app.qq_bot_store import STATE_FILENAME, BotStore, valid_app_id
+from app.qq_bot_store import STATE_FILENAME, BotConfig, BotStore, valid_app_id
 from app.weekly_todo_push import BEIJING, SEND_TIMES
 
 
@@ -61,17 +61,19 @@ def main() -> None:
             raise ValueError("新配置与旧文件必须位于不同路径。")
         app_id, secret, kind, target = legacy_configuration(args.credentials)
         slots = scheduled_attempts(args.state)
-        if not args.check:
-            store = BotStore(args.destination)
+        store = BotStore(args.destination)
+        if args.check:
+            store.check_import(BotConfig(app_id, secret, kind, target))
+        else:
             store.initialize()
             store.import_legacy(app_id, secret, kind, target, slots)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         # 解析异常、文件名或数据行可能包含密钥，不直接输出异常正文。
         raise SystemExit(
-            "迁移未完成。请核对旧配置与去重文件，以及新 Bot 是否已经配置或开启。"
+            "迁移未完成。请核对旧配置与去重文件，以及新 Bot 配置是否一致且推送和指令都已关闭。"
         ) from None
     if args.check:
-        print(f"旧配置可读，包含 {len(slots)} 个发送档次。")
+        print(f"新旧配置预检通过，包含 {len(slots)} 个发送档次。")
     else:
         print(f"导入完成，共检查 {len(slots)} 个发送档次。确认旧服务已停后，在软件内开启推送。")
 

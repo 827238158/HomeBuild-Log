@@ -8,6 +8,8 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from app.weekly_todo_push import claim_attempt
+
 STATE_FILENAME = "qq-bot.sqlite3"
 
 
@@ -44,6 +46,9 @@ class BotStore:
             if "commands_enabled" not in {row[1] for row in db.execute("PRAGMA table_info(bot)")}:
                 db.execute("ALTER TABLE bot ADD COLUMN commands_enabled INTEGER NOT NULL DEFAULT 0")
             db.execute("CREATE TABLE IF NOT EXISTS attempts (slot TEXT PRIMARY KEY)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS weekly_result (slot TEXT PRIMARY KEY, detail TEXT)"
+            )
 
     @contextmanager
     def _transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
@@ -53,9 +58,9 @@ class BotStore:
             yield db
 
     @staticmethod
-    def _read(db: sqlite3.Connection) -> BotConfig | None:
+    def _read(db: sqlite3.Connection, commands: str = "commands_enabled") -> BotConfig | None:
         row = db.execute(
-            "SELECT app_id, app_secret, recipient_kind, recipient, enabled, commands_enabled "
+            f"SELECT app_id, app_secret, recipient_kind, recipient, enabled, {commands} "
             "FROM bot WHERE id = 1"
         ).fetchone()
         return BotConfig(*row[:4], bool(row[4]), bool(row[5])) if row else None
@@ -75,6 +80,7 @@ class BotStore:
             if current is not None and same_bot:
                 db.execute("UPDATE bot SET app_secret = ? WHERE id = 1", (app_secret,))
                 return replace(current, app_secret=app_secret)
+            db.execute("DELETE FROM weekly_result")
             db.execute(
                 "INSERT OR REPLACE INTO bot (id, app_id, app_secret) VALUES (1, ?, ?)",
                 (app_id, app_secret),
@@ -83,13 +89,24 @@ class BotStore:
 
     def set_recipient(self, config: BotConfig, kind: str, recipient: str) -> None:
         with self._transaction() as db:
-            result = db.execute(
-                "UPDATE bot SET recipient_kind = ?, recipient = ? "
-                "WHERE id = 1 AND app_id = ? AND app_secret = ?",
-                (kind, recipient, config.app_id, config.app_secret),
-            )
-            if result.rowcount != 1:
+            current = self._read(db)
+            if not current or (current.app_id, current.app_secret) != (
+                config.app_id, config.app_secret
+            ):
                 raise ValueError("Bot 凭据已更换，请重新绑定。")
+            if (current.recipient_kind, current.recipient) == (kind, recipient):
+                return
+            db.execute(
+                "UPDATE bot SET recipient_kind = ?, recipient = ?, "
+                "enabled = 0, commands_enabled = 0 WHERE id = 1",
+                (kind, recipient),
+            )
+            db.execute("DELETE FROM weekly_result")
+
+    def last_push(self) -> dict | None:
+        with self._transaction(write=False) as db:
+            row = db.execute("SELECT slot, detail FROM weekly_result").fetchone()
+            return {"slot": row[0], "detail": row[1]} if row else None
 
     def set_enabled(self, enabled: bool, *, commands: bool = False) -> None:
         with self._transaction() as db:
@@ -104,10 +121,21 @@ class BotStore:
             config = self._read(db)
             if config is None or not config.enabled or not config.recipient:
                 return None
-            cutoff = (slot - dt.timedelta(days=7)).isoformat()
-            db.execute("DELETE FROM attempts WHERE slot < ?", (cutoff,))
-            claimed = db.execute("INSERT OR IGNORE INTO attempts VALUES (?)", (slot.isoformat(),))
-            return config if claimed.rowcount == 1 else None
+            return config if claim_attempt(db, slot) else None
+
+    @staticmethod
+    def _validate_import(current: BotConfig | None, source: BotConfig) -> None:
+        if current and current != source:
+            raise ValueError("已有其他 Bot 配置或推送、指令已开启，请核对后再迁移。")
+
+    def check_import(self, source: BotConfig) -> None:
+        if not self.path.exists():
+            return
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(bot)")}
+            if columns:
+                commands = "commands_enabled" if "commands_enabled" in columns else "0"
+                self._validate_import(self._read(db, commands), source)
 
     def import_legacy(
         self, app_id: str, app_secret: str, recipient_kind: str,
@@ -115,9 +143,7 @@ class BotStore:
     ) -> None:
         source = BotConfig(app_id, app_secret, recipient_kind, recipient)
         with self._transaction() as db:
-            current = self._read(db)
-            if current and current != source:
-                raise ValueError("已有其他 Bot 配置或推送已开启，请核对后再迁移。")
+            self._validate_import(self._read(db), source)
             db.execute(
                 "INSERT OR IGNORE INTO bot (id, app_id, app_secret, recipient_kind, recipient) "
                 "VALUES (1, ?, ?, ?, ?)",

@@ -1,19 +1,17 @@
 import json
-import uuid
 from datetime import datetime
-from pathlib import Path
 
 from app.core.config import SecretsConfig, _hash_password
 from app.core.paths import build_storage_paths, ensure_storage_directories
 from app.db import Base, create_database_engine
 from app.main import create_app
 from tests.record_context import creation_payload
+from tests.runtime import resources, temporary_root
 from tests.versioned_client import VersionedTestClient as TestClient
 
 
 def _client():
-    root = Path(__file__).parent / ".runtime" / uuid.uuid4().hex
-    root.mkdir(parents=True)
+    root = temporary_root()
     paths = build_storage_paths(root)
     ensure_storage_directories(paths)
     (paths.config / "secrets.json").write_text(
@@ -27,8 +25,7 @@ def _client():
     Base.metadata.create_all(engine)
     engine.dispose()
     client = TestClient(app)
-    with client:
-        pass
+    resources.enter_context(client)
     token = client.post("/api/v1/auth/login", json={"password": "test-password"}).json()
     client.headers = {"Authorization": f"Bearer {token['access_token']}"}
     return client

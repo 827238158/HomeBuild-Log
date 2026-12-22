@@ -51,18 +51,6 @@ D:\Anaconda\envs\homebuild-log\python.exe -m pytest
 
 ## 前端安装与检查
 
-### Windows 沙箱测试临时目录
-
-若 pytest 的 `TemporaryDirectory` 或 Vite 测试缓存在沙箱默认 TEMP 报拒绝访问，可在项目根目录先固定本次进程的临时目录；不修改系统环境变量：
-
-```powershell
-$env:TEMP = Join-Path (Get-Location) '.local-artifacts/test-temp'
-$env:TMP = $env:TEMP
-New-Item -ItemType Directory -Force $env:TEMP | Out-Null
-```
-
-设置后再进入 backend 或 frontend 执行测试。迁移测试必须使用临时数据库 URL，不执行真实库升级。隔离 Edge 与本机 Vite 在沙箱内无法启动或响应时，按 Codex 审批机制运行同一模拟验收，服务只绑定 `127.0.0.1`，验证后关闭；不得绕过审批或连接真实数据代替模拟。
-
 ```powershell
 Set-Location frontend
 npm ci
@@ -71,6 +59,20 @@ npm run test
 npm run build
 npm audit
 ```
+
+## Windows 沙箱测试临时目录
+
+若 pytest 或 Vite 因默认 TEMP 拒绝访问，在项目根目录的独立 PowerShell 窗口执行以下命令，再进入 backend 或 frontend 运行测试。关闭窗口后环境变量自动恢复。
+
+```powershell
+$env:TEMP = Join-Path (Get-Location) ".local-artifacts/test-temp/$PID"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+```
+
+后端测试通过 `tests.runtime.temporary_root()` 创建的目录随用例释放。pytest 的 `tmp_path` 默认只保留失败用例的目录，复跑前先提取所需的失败信息。迁移测试只使用临时数据库。
+
+隔离 Edge 与本机 Vite 在沙箱内无法启动或响应时，按 Codex 审批机制运行同一模拟验收，服务只绑定 `127.0.0.1`，验证后关闭。清理时仅移除自己创建且已释放的测试目录，保留业务数据、导出与恢复资料。
 
 ## AI 配置
 
@@ -149,12 +151,12 @@ Windows 生成离线包：
 ### 源码更新的默认路径
 
 - 先核对目标提交、工作树和迁移差异，再选择数据恢复方案；过去某次未创建恢复点不代表以后默认跳过备份。
-- GitHub 先做有超时的连通性检查；直连失败才使用临时代理。代理也失败时，按 PITFALLS 的 Git bundle 条目处理。
+- GitHub 先做有超时的连通性检查；直连失败才使用临时代理。代理也失败时，按 PITFALLS 的 Git bundle 条目处理。临时传输包放入 `.local-artifacts/deploy-transfer/`，确认目标提交已接收后清理。
 - 构建优先使用 DaoCloud 基础镜像、npmmirror 和可提供锁定版本的国内 PyPI。使用 Dockerfile 的 `NODE_IMAGE`、`PYTHON_IMAGE`、`NPM_REGISTRY`、`PIP_INDEX_URL` 构建参数，基础镜像版本与 Dockerfile 保持一致。镜像标签取目标提交的 12 位短 SHA，并传入 `APP_VERSION`。
 - 镜像构建完成后再按已确认的恢复方案切换 Compose；验证容器目标标签、健康、数据库 revision、数据完整性及访问情况，结束时清理临时代理。
 - HTTPS 环境的手工源码更新：停写后从 `deploy` 目录把整个 `.local-data` 作为顶层目录归档（`tar -czf <备份路径> .local-data`），校验 SHA-256、归档可读性及首项为 `.local-data/`；更新 `.env` 镜像标签，用 `docker compose --profile https --env-file .env up --detach --no-build --no-deps app` 切换，比较前后数据库完整性和数量，再验证 443。验收后让 `.last-upgrade` 配对直接上一版镜像和本次升级前归档，保留 CA 卷。真正使用 `sudo sh ./rollback.sh` 前还需确认当前数据备份；本轮仅验证脚本语法与恢复点结构，未演练破坏性恢复。
 - 若本次含 Alembic 迁移，数据计数比较不得包含 `alembic_version`：应单独断言新 revision 等于目标值，再比较业务表和附件。新 revision 已写入后，旧镜像通常无法启动；不能把“自动切回旧镜像”当作迁移失败的恢复方案，应先从本次 `.local-data` 归档恢复数据，再使用兼容镜像。
-- `deploy/upgrade.sh` 面向含 `SHA256SUMS` 的离线镜像包，不能直接用于只有源码构建镜像的更新。
+- 离线升级使用含 `SHA256SUMS` 的镜像包，随包更新 `offline.sh` 和启停脚本。按[离线升级与恢复](../deploy/README-UBUNTU.md#升级已运行的应用)核对标签及恢复点。
 
 ### Docker Hub 代理构建备选
 
@@ -199,7 +201,7 @@ sudo sh ./verify.sh
 
 - 源码迁移 head 以 `alembic heads` 为准。0025 接在 0024 之后，为周待办记录实际完成时间，历史已完成但无法确认时间的记录留空。实际部署 revision 先核对 CURRENT 与数据库。
 - 正式记录编辑要求读取版本，含本轮改动的前后端必须配套更新。旧客户端缺少版本会拒绝保存；上线后刷新页面并重新打开编辑，先保留未保存草稿。
-- 后端 pytest 默认共用 `tests/.tmp`，多Agent任务串行执行；并行时显式使用不同工作区临时目录。
+- 后端 pytest 默认共用 `tests/.tmp`。并行时为每次运行指定独立空目录，如在 backend 下使用 `--basetemp=tests/.runtime/run-$PID`。pytest 会清空指定目录，禁止指向共享根目录或已有业务数据的目录。
 
 - 数据库迁移先读 `backend/migrations/README.md`。
 - 新增迁移通常只需要读取当前 head 和待新增迁移。

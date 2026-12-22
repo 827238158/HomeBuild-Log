@@ -6,10 +6,10 @@ import time
 import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.ai_adapter import AIAdapterFailure, AIExtractionDraft, OpenAICompatibleAdapter
-from app.auth import CurrentUser, require_user
+from app.api.dependencies import User, open_session
 from app.candidate_fields import candidate_validation_message, normalize_measurement_role
 from app.core.constants import (
     CERTAINTY_LABELS,
@@ -27,7 +27,6 @@ from app.core.constants import (
     TYPE_LABELS,
     VALID_ENUMS,
 )
-from app.db import create_session_factory
 from app.domain_models import (
     DEFAULT_PROJECT_ID,
     CandidateBundle,
@@ -37,6 +36,7 @@ from app.domain_models import (
 )
 from app.local_suggestions import suggest_from_text, unique_resolved_date
 from app.models import SourceEntry
+from app.projections import serialize_records
 from app.record_version import bump_record_version
 
 from .domain import (
@@ -44,12 +44,10 @@ from .domain import (
     _canonical_relation_ids,
     _create_record_in_session,
     _lock_archive_write,
-    _record_json,
     log_audit,
 )
 
 router = APIRouter(tags=["extractions"])
-User = Annotated[CurrentUser, Depends(require_user)]
 
 
 class CandidateSelection(BaseModel):
@@ -72,10 +70,6 @@ class CandidateConfirmRequest(BaseModel):
 
 class CandidateDeferRequest(BaseModel):
     expected_version: int = Field(ge=1)
-
-
-def _db(request: Request) -> Session:
-    return create_session_factory(request.app.state.engine)()
 
 
 def _now() -> datetime:
@@ -396,7 +390,7 @@ def create_extraction(
     user: User,
     engine: Literal["auto", "ai", "local", "mimo", "deepseek"] = Query(default="auto"),
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         source = db.get(SourceEntry, source_id)
         if source is None or source.project_id != DEFAULT_PROJECT_ID:
@@ -545,7 +539,7 @@ def create_extraction(
 
 @router.get("/candidate-bundles/{bundle_id}")
 def get_candidate_bundle(bundle_id: str, request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         bundle = db.get(CandidateBundle, bundle_id)
         if bundle is None:
@@ -561,7 +555,7 @@ def get_latest_candidate_bundle(
     request: Request,
     user: User,
 ) -> dict[str, Any] | None:
-    db = _db(request)
+    db = open_session(request)
     try:
         source = db.get(SourceEntry, source_id)
         if source is None or source.project_id != DEFAULT_PROJECT_ID:
@@ -606,7 +600,7 @@ def defer_candidate(
     body: CandidateDeferRequest,
     user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         bundle = _load_current_bundle(db, bundle_id, body.expected_version)
         content = copy.deepcopy(bundle.bundle_json)
@@ -867,13 +861,14 @@ def _apply_confirmations(
             after={"status": bundle.status, "version": bundle.version},
         )
         db.flush()
+        projections = serialize_records(db, list(key_to_record.values()))
         for selection, _parsed, _origin_key, _candidate in prepared:
             record_results.append(
                 {
                     "bundle_id": bundle.id,
                     "key": selection.key,
                     "created": selection.key in created_keys,
-                    "record": _record_json(db, key_to_record[selection.key]),
+                    "record": projections[key_to_record[selection.key].id],
                 }
             )
     return {"records": record_results, "relations": relation_results}
@@ -886,7 +881,7 @@ def confirm_candidate_bundle(
     body: CandidateConfirmRequest,
     user: User,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         bundle = _load_current_bundle(db, bundle_id, body.expected_version)
         selected_keys = {selection.key for selection in body.selections}
@@ -951,7 +946,7 @@ def list_extraction_runs(
     source_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[dict[str, Any]]:
-    db = _db(request)
+    db = open_session(request)
     try:
         stmt = select(ExtractionRun)
         if source_id:
@@ -971,7 +966,7 @@ def get_extraction_run(
     user: User,
     include_raw: bool = False,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         run = db.get(ExtractionRun, run_id)
         if run is None:

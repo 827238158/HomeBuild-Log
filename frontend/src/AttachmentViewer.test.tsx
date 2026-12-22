@@ -73,4 +73,12 @@ describe('AttachmentViewer', () => {
     expect(signal).toBeDefined()
     unmount(); expect(signal?.aborted).toBe(true)
   })
+  it('展示附件服务返回的结构化错误及错误码', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 404, json: async () => ({
+      detail: { code: 'attachment_missing', message: '附件原件不存在' },
+    }) })
+    render(<AttachmentViewer attachment={attachment} />)
+    fireEvent.click(screen.getByRole('button', { name: '查看附件' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('附件原件不存在（错误码：attachment_missing）')
+  })
 })

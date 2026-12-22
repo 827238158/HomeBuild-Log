@@ -11,7 +11,7 @@ RUN npm run build
 
 FROM ${PYTHON_IMAGE} AS runtime
 
-ARG APP_VERSION=4a-20260715
+ARG APP_VERSION=local
 ARG PIP_INDEX_URL=https://pypi.org/simple/
 LABEL org.opencontainers.image.title="HomeBuild Log" \
       org.opencontainers.image.version="${APP_VERSION}"

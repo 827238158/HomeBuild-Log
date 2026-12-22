@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from collections.abc import Iterator
-from pathlib import Path
 
 import httpx
 import pytest
@@ -21,11 +19,12 @@ from app.db import Base, create_database_engine
 from app.domain_models import CandidateBundle
 from app.main import create_app
 from tests.record_context import confirmation_payload
+from tests.runtime import temporary_root
 from tests.versioned_client import VersionedTestClient as TestClient
 
 
 def _test_client(*, ai: dict | None = None) -> Iterator[TestClient]:
-    root = Path(tempfile.mkdtemp(prefix="homebuild-phase3-"))
+    root = temporary_root()
     paths = build_storage_paths(root)
     paths.config.mkdir(parents=True, exist_ok=True)
     data = {

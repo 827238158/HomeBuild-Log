@@ -112,6 +112,20 @@ class RegressionTests(unittest.TestCase):
         headings = [line[3:] for line in markdown.splitlines() if line.startswith("## ")]
         self.assertTrue(all(n == 1 for n in Counter(headings).values()))
         self.assertFalse(set(headings) - {c.section for c in CATEGORIES})
+
+    def test_real_pitfalls_are_reachable_by_topic(self):
+        markdown = (ROOT / "memory/PITFALLS.md").read_text(encoding="utf-8")
+        self.assertNotIn("\n- ", markdown.partition("## ")[0])
+        for prompt, clue in [
+            ("退款重复", "退款已保存但响应丢失"),
+            ("静音转写", "没有说话却出现转写文字"),
+            ("玻璃样式", "immersive-glass"),
+            ("下拉滚动", "下拉活动选项"),
+            ("公共按钮", "图表分类"),
+            ("cmd", "cmd 包装器"),
+        ]:
+            with self.subTest(prompt=prompt):
+                self.assertIn(clue, build_context(prompt, markdown, "", CATEGORIES))
         self.assertIn("详情抽屉", build_context("前端 UI 下拉菜单", markdown, "", CATEGORIES))
 
     def test_structured_success_with_error_examples_is_ignored(self):

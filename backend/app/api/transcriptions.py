@@ -6,16 +6,14 @@ import struct
 import time
 import wave
 from pathlib import Path
-from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, HTTPException, Request, UploadFile, status
 
 from app.ai_adapter import ai_failure
-from app.auth import CurrentUser, require_user
+from app.api.dependencies import User
 
 router = APIRouter(tags=["transcriptions"])
-User = Annotated[CurrentUser, Depends(require_user)]
 
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_AUDIO_SECONDS = 180

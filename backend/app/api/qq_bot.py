@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import logging
 import secrets
-import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -18,9 +16,8 @@ from app.qq_bot_client import send_messages
 from app.qq_bot_commands import CommandListener
 from app.qq_bot_gateway import receive_target
 from app.qq_bot_store import BotConfig, BotStore, valid_app_id
-from app.weekly_todo_push import BEIJING, next_slot, read_lists, render_pages
+from app.weekly_todo_push import BEIJING, deliver_weekly, next_slot, run_schedule
 
-LOG = logging.getLogger(__name__)
 BIND_SECONDS = 180
 TargetKind = Literal["group", "private"]
 
@@ -103,6 +100,7 @@ class BotService:
             "recipient_hint": recipient_hint(config.recipient) if config else None,
             "weekly_todo_enabled": enabled,
             "commands_enabled": bool(config and config.commands_enabled),
+            "last_push": self.store.last_push(),
             "next_push_at": next_slot(dt.datetime.now(BEIJING)).isoformat() if enabled else None,
         }
 
@@ -164,24 +162,12 @@ class BotService:
     def send_weekly(self, slot: dt.datetime, now: dt.datetime) -> None:
         config = self.store.claim_weekly(slot)
         if config is not None:
-            self.send(config, render_pages(*read_lists(self.database, now), now))
-            LOG.info("QQ 已受理周待办 %s", slot.isoformat())
+            deliver_weekly(
+                self.database, self.store.path, slot, now, lambda pages: self.send(config, pages)
+            )
 
     async def run_schedule(self) -> None:
-        slot = next_slot(dt.datetime.now(BEIJING))
-        while True:
-            now = dt.datetime.now(BEIJING)
-            if now < slot:
-                await asyncio.sleep(min(30, (slot - now).total_seconds()))
-                continue
-            if now < slot + dt.timedelta(minutes=1):
-                try:
-                    await asyncio.to_thread(self.send_weekly, slot, now)
-                except RuntimeError as exc:
-                    LOG.warning("QQ 周待办推送失败：%s", exc)
-                except (OSError, ValueError, sqlite3.Error) as exc:
-                    LOG.warning("QQ 周待办推送失败：%s", type(exc).__name__)
-            slot = next_slot(now)
+        await run_schedule(self.send_weekly)
 
 
 def _service(request: Request) -> BotService:

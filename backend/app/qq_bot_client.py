@@ -48,6 +48,12 @@ def access_headers(app_id: str, app_secret: str, *, request=post) -> dict[str, s
     return {"Authorization": f"QQBot {token}", "X-Union-Appid": app_id}
 
 
+class PageError(RuntimeError):
+    def __init__(self, message: str, accepted: int):
+        super().__init__(message)
+        self.accepted = accepted
+
+
 def send_messages(
     pages: list[str], app_id: str, app_secret: str, kind: str, recipient: str, *, request=post,
     reply_to: str | None = None,
@@ -62,11 +68,12 @@ def send_messages(
         if reply_to is not None:
             payload.update(msg_id=reply_to, msg_seq=index)
         stage = f"QQ 第 {index}/{len(pages)} 页"
-        result = request(
-            f"/v2/{endpoint}/{target}/messages", payload, stage, headers
-        )
-        if not result.get("id"):
-            raise RuntimeError(f"{stage}受理未确认")
+        try:
+            result = request(f"/v2/{endpoint}/{target}/messages", payload, stage, headers)
+            if not result.get("id"):
+                raise RuntimeError(f"{stage}受理未确认")
+        except (RuntimeError, OSError) as exc:
+            raise PageError(str(exc), index - 1) from exc
 
 
 def send_reply(

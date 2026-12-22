@@ -15,9 +15,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.ai_adapter import ai_failure, model_json
-from app.api.pitfalls import User, _db, _pitfall_json
+from app.api.dependencies import User, open_session
 from app.core.constants import DETAIL_MODELS, effective_record_status
 from app.domain_models import DEFAULT_PROJECT_ID, Pitfall, Record, ResearchEntry
+from app.pitfall_service import pitfall_json
 from app.topic_models import IssueActivity, PitfallTopic, RecordTopic, Topic
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
@@ -58,7 +59,7 @@ def _in_range(value, body):
 def _snapshot(request: Request, body: ReviewInput):
     if body.start_date > body.end_date or (body.end_date - body.start_date).days > 365:
         raise HTTPException(422, "请选择不超过一年且起止顺序正确的日期范围。")
-    db = _db(request)
+    db = open_session(request)
     try:
         if body.topic_id:
             topic = db.get(Topic, body.topic_id)
@@ -121,7 +122,7 @@ def _snapshot(request: Request, body: ReviewInput):
                 for x in pit.resolutions
             )
             if pit_recent or not pit.resolutions:
-                pit_data = _pitfall_json(pit)
+                pit_data = pitfall_json(pit)
                 for resolution in pit_data["resolutions"]:
                     resolution["recent"] = any(
                         _in_range(resolution[k], body) for k in ("resolved_date", "created_at")

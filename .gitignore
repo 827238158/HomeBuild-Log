@@ -2,6 +2,10 @@
 .local-data/
 .browser-data/
 .local-artifacts/
+/homebuild-*.bundle
+deploy/.deployment-backups/
+deploy/.last-upgrade
+deploy/.upgrade.lock
 
 # 前端依赖、构建和工具缓存
 frontend/node_modules/
@@ -16,6 +20,7 @@ __pycache__/
 pytest-cache-files-*/
 .ruff_cache/
 backend/tests/.tmp/
+backend/tests/.tmp-*/
 backend/tests/.runtime/
 *.egg-info/
 backend/build/

@@ -4,31 +4,26 @@ import json
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.ai_adapter import ai_failure, model_json
+from app.api.dependencies import User, open_session
 from app.audit import log_audit
-from app.auth import CurrentUser, require_user
-from app.db import create_session_factory
 from app.domain_models import DEFAULT_PROJECT_ID, Pitfall, PitfallResolution, Project
-from app.topic_service import get_pitfall_topic_ids, replace_pitfall_topics
+from app.pitfall_service import get_pitfall, pitfall_json, resolution_json
+from app.topic_service import replace_pitfall_topics
 
 router = APIRouter(tags=["pitfalls"], prefix="/pitfalls")
-User = Annotated[CurrentUser, Depends(require_user)]
 PITFALL_ANALYSIS_PROMPT = (
     Path(__file__).resolve().parent.parent / "prompts" / "pitfall_analysis.txt"
 ).read_text(encoding="utf-8").strip()
-
-
-def _db(request: Request) -> Session:
-    return create_session_factory(request.app.state.engine)()
 
 
 def _now() -> datetime:
@@ -72,42 +67,6 @@ class AIAnalysisDraft(BaseModel):
     prevention_advice: list[str] = Field(default_factory=list)
 
 
-def _resolution_json(item: PitfallResolution) -> dict[str, Any]:
-    return {
-        "id": item.id,
-        "pitfall_id": item.pitfall_id,
-        "resolved_date": item.resolved_date,
-        "content": item.content,
-        "created_at": item.created_at,
-        "updated_at": item.updated_at,
-    }
-
-
-def _pitfall_json(item: Pitfall, db: Session | None = None) -> dict[str, Any]:
-    resolutions = sorted(item.resolutions, key=lambda row: (row.resolved_date, row.created_at))
-    return {
-        "id": item.id,
-        "occurred_date": item.occurred_date,
-        "description": item.description,
-        "status": "resolved" if resolutions else "unresolved",
-        "resolutions": [_resolution_json(row) for row in resolutions],
-        "created_at": item.created_at,
-        "updated_at": item.updated_at,
-        "topic_ids": get_pitfall_topic_ids(db, item.id) if db is not None else [],
-    }
-
-
-def _get_pitfall(db: Session, pitfall_id: str) -> Pitfall:
-    item = db.execute(
-        select(Pitfall)
-        .options(selectinload(Pitfall.resolutions))
-        .where(Pitfall.id == pitfall_id, Pitfall.project_id == DEFAULT_PROJECT_ID)
-    ).scalar_one_or_none()
-    if item is None:
-        raise HTTPException(status_code=404, detail="踩坑记录不存在。")
-    return item
-
-
 def _get_resolution(db: Session, resolution_id: str) -> PitfallResolution:
     item = db.execute(
         select(PitfallResolution)
@@ -135,7 +94,7 @@ def list_pitfalls(
     user: User,
     state: Literal["all", "unresolved", "resolved"] = Query(default="all"),
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         items = db.execute(
             select(Pitfall)
@@ -143,7 +102,7 @@ def list_pitfalls(
             .where(Pitfall.project_id == DEFAULT_PROJECT_ID)
             .order_by(Pitfall.occurred_date.desc(), Pitfall.created_at.desc())
         ).scalars().all()
-        serialized = [_pitfall_json(item, db) for item in items]
+        serialized = [pitfall_json(item, db) for item in items]
         total = len(serialized)
         unresolved = sum(item["status"] == "unresolved" for item in serialized)
         if state != "all":
@@ -158,7 +117,7 @@ def list_pitfalls(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_pitfall(request: Request, body: PitfallInput, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         _ensure_project(db)
         item = Pitfall(
@@ -170,17 +129,17 @@ def create_pitfall(request: Request, body: PitfallInput, user: User) -> dict[str
         db.flush()
         replace_pitfall_topics(db, item, body.topic_ids)
         log_audit(
-            db, "create", "pitfalls", item.id, after=jsonable_encoder(_pitfall_json(item, db)),
+            db, "create", "pitfalls", item.id, after=jsonable_encoder(pitfall_json(item, db)),
         )
         db.commit()
-        return _pitfall_json(item, db)
+        return pitfall_json(item, db)
     finally:
         db.close()
 
 
 @router.post("/analyze")
 def analyze_pitfalls(request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         items = db.execute(
             select(Pitfall)
@@ -191,7 +150,7 @@ def analyze_pitfalls(request: Request, user: User) -> dict[str, Any]:
         if not items:
             raise HTTPException(status_code=422, detail="还没有踩坑记录，暂时无法分析。")
         source = json.dumps(
-            [_pitfall_json(item) for item in items], ensure_ascii=False, default=str
+            [pitfall_json(item) for item in items], ensure_ascii=False, default=str
         )
     finally:
         db.close()
@@ -259,10 +218,10 @@ def analyze_pitfalls(request: Request, user: User) -> dict[str, Any]:
 def update_pitfall(
     pitfall_id: str, request: Request, body: PitfallUpdate, user: User
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
-        item = _get_pitfall(db, pitfall_id)
-        before = _pitfall_json(item, db)
+        item = get_pitfall(db, pitfall_id)
+        before = pitfall_json(item, db)
         if body.occurred_date is not None:
             item.occurred_date = body.occurred_date
         if body.description is not None:
@@ -270,7 +229,7 @@ def update_pitfall(
         if "topic_ids" in body.model_fields_set:
             replace_pitfall_topics(db, item, body.topic_ids)
         item.updated_at = _now()
-        after = _pitfall_json(item, db)
+        after = pitfall_json(item, db)
         log_audit(
             db,
             "update",
@@ -287,10 +246,10 @@ def update_pitfall(
 
 @router.delete("/{pitfall_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_pitfall(pitfall_id: str, request: Request, user: User) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
-        item = _get_pitfall(db, pitfall_id)
-        before = jsonable_encoder(_pitfall_json(item))
+        item = get_pitfall(db, pitfall_id)
+        before = jsonable_encoder(pitfall_json(item))
         log_audit(db, "delete", "pitfalls", item.id, before=before)
         db.delete(item)
         db.commit()
@@ -302,9 +261,9 @@ def delete_pitfall(pitfall_id: str, request: Request, user: User) -> None:
 def create_resolution(
     pitfall_id: str, request: Request, body: ResolutionInput, user: User
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
-        pitfall = _get_pitfall(db, pitfall_id)
+        pitfall = get_pitfall(db, pitfall_id)
         item = PitfallResolution(
             pitfall_id=pitfall.id,
             resolved_date=body.resolved_date,
@@ -313,7 +272,7 @@ def create_resolution(
         db.add(item)
         pitfall.updated_at = _now()
         db.flush()
-        after = _resolution_json(item)
+        after = resolution_json(item)
         log_audit(db, "create", "pitfall_resolutions", item.id, after=jsonable_encoder(after))
         db.commit()
         return after
@@ -325,17 +284,17 @@ def create_resolution(
 def update_resolution(
     resolution_id: str, request: Request, body: ResolutionUpdate, user: User
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         item = _get_resolution(db, resolution_id)
-        before = _resolution_json(item)
+        before = resolution_json(item)
         if body.resolved_date is not None:
             item.resolved_date = body.resolved_date
         if body.content is not None:
             item.content = _required_text(body.content, "处理内容")
         item.updated_at = _now()
         item.pitfall.updated_at = _now()
-        after = _resolution_json(item)
+        after = resolution_json(item)
         log_audit(
             db,
             "update",
@@ -352,10 +311,10 @@ def update_resolution(
 
 @router.delete("/resolutions/{resolution_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_resolution(resolution_id: str, request: Request, user: User) -> None:
-    db = _db(request)
+    db = open_session(request)
     try:
         item = _get_resolution(db, resolution_id)
-        before = jsonable_encoder(_resolution_json(item))
+        before = jsonable_encoder(resolution_json(item))
         pitfall = item.pitfall
         log_audit(db, "delete", "pitfall_resolutions", item.id, before=before)
         db.delete(item)

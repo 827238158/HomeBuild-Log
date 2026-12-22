@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,18 +15,12 @@ from app.analytics import (
     distribution,
     type_specific_analytics,
 )
-from app.auth import CurrentUser, require_user
-from app.db import create_session_factory
+from app.api.dependencies import User, open_session
 from app.domain_models import CandidateBundle, ExtractionRun
 from app.projections import list_project_records, record_matches, serialize_records
 
 router = APIRouter(tags=["analytics"])
-User = Annotated[CurrentUser, Depends(require_user)]
 BEIJING = ZoneInfo("Asia/Shanghai")
-
-
-def _db(request: Request) -> Session:
-    return create_session_factory(request.app.state.engine)()
 
 
 def _today() -> date:
@@ -35,7 +29,7 @@ def _today() -> date:
 
 @router.get("/overview")
 def overview(request: Request, user: User) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records = list_project_records(db)
         serialized = serialize_records(db, records)
@@ -111,7 +105,7 @@ def records_analytics(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         records = list_project_records(db)
         serialized = serialize_records(db, records)
@@ -189,7 +183,7 @@ def ai_overview(
     user: User,
     range: Literal["7d", "30d", "90d", "all"] = "30d",
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         rows = _request_rows(db, range)
         request_count = len(rows)
@@ -246,7 +240,7 @@ def ai_runs(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
-    db = _db(request)
+    db = open_session(request)
     try:
         rows = _request_rows(db, range)
         return {

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import uuid
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 
@@ -13,12 +11,12 @@ from app.db import Base, create_database_engine
 from app.local_suggestions import suggest_from_text
 from app.main import create_app
 from tests.record_context import confirmation_payload, creation_payload
+from tests.runtime import resources, temporary_root
 from tests.versioned_client import VersionedTestClient as TestClient
 
 
 def _client() -> TestClient:
-    root = Path(__file__).parent / ".runtime" / uuid.uuid4().hex
-    root.mkdir(parents=True)
+    root = temporary_root()
     paths = build_storage_paths(root)
     paths.config.mkdir(parents=True, exist_ok=True)
     (paths.config / "secrets.json").write_text(
@@ -36,8 +34,7 @@ def _client() -> TestClient:
     Base.metadata.create_all(engine)
     engine.dispose()
     client = TestClient(app)
-    with client:
-        pass
+    resources.enter_context(client)
     token = client.post("/api/v1/auth/login", json={"password": "test-password"}).json()[
         "access_token"
     ]
@@ -49,6 +46,57 @@ def _source(client: TestClient, text: str = "真实装修来源") -> str:
     response = client.post("/api/v1/sources", json={"original_text": text})
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def test_record_search_paging_and_batch_projection():
+    from datetime import UTC
+
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from app.domain_models import DEFAULT_PROJECT_ID, EventDetail, Project, Record
+
+    client = _client()
+    engine = client.app.state.engine
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as db:
+        db.add(Project(id=DEFAULT_PROJECT_ID, name="测试"))
+        db.flush()
+        for i in range(102):
+            db.add(Record(
+                id=f"{i:032}", project_id=DEFAULT_PROJECT_ID, record_type="event",
+                title=f"现场{i}", description="进度10%_A" if i == 1 else "其他",
+                created_at=moment, status="occurred", archived_at=moment if i == 0 else None,
+            ))
+        db.flush()
+        db.add_all(EventDetail(record_id=f"{i:032}", event_kind="visit") for i in range(102))
+        db.commit()
+
+    url = "/api/v1/records"
+    counts = []
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            counts.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count_queries)
+    try:
+        first = client.get(url).json()
+        full_count = len(counts)
+        counts.clear()
+        older = client.get(url, params={"offset": 100}).json()
+        assert len(counts) == full_count > 0
+    finally:
+        event.remove(engine, "before_cursor_execute", count_queries)
+    assert len(first) == 100 and len(older) == 1
+    assert len({item["id"] for item in first + older}) == 101
+    assert client.get(url, params={"q": "%_a"}).json() == older
+    assert client.get(url, params={"q": "事件", "offset": 100}).json() == older
+    assert client.get(url, params={"q": "现场0"}).json() == []
+    params = {"ids": [f"{1:032}", f"{0:032}"], "include_archived": True}
+    matches = client.get(url, params=params).json()
+    assert matches[0] == older[0] == client.get(f"{url}/{1:032}").json()
+    assert len(matches) == 2 and matches[1]["archived_at"]
 
 
 def _common(source_id: str, record_type: str, status: str) -> dict:

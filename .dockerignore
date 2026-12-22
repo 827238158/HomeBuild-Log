@@ -12,6 +12,10 @@
 **/*.py[cod]
 **/.pytest_cache
 **/.tmp
+backend/tests/.tmp-*
+homebuild-*.bundle
+deploy/.deployment-backups
+deploy/.last-upgrade
 **/.runtime
 **/node_modules
 backend/build

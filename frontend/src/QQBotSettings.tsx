@@ -12,6 +12,7 @@ type Settings = {
   recipient_hint: string | null
   weekly_todo_enabled: boolean
   commands_enabled: boolean
+  last_push?: { slot: string; detail: string } | null
   next_push_at: string | null
 }
 type Binding = {
@@ -230,7 +231,7 @@ export function QQBotSettings() {
             </div>
             <p className="qq-bot-muted" role="status">等待 QQ 消息 · {formatBeijingDateTime(binding.expires_at)} 失效</p>
           </>}
-          {binding.status === 'found' && <p role="status">已收到来自{targetLabel[binding.kind]} {binding.recipient_hint} 的绑定消息，确认后将更新接收目标。</p>}
+          {binding.status === 'found' && <p role="status">已收到来自{targetLabel[binding.kind]} {binding.recipient_hint} 的绑定消息，更换目标后将自动关闭推送和指令，请测试后重新开启。</p>}
           <div className="qq-bot-actions">
             {binding.status === 'found' && <button type="button" className="primary-button"
               disabled={busy !== null} onClick={() => finishBinding(true)}>确认绑定</button>}
@@ -262,6 +263,7 @@ export function QQBotSettings() {
             }} />
           <span>开启周待办推送</span>
         </label>
+        {settings.last_push && <p className="qq-bot-muted">上次推送 {formatBeijingDateTime(settings.last_push.slot)} · {settings.last_push.detail}</p>}
         {settings.next_push_at && <p className="qq-bot-muted">下次推送 {formatBeijingDateTime(settings.next_push_at)}</p>}
         {!bound && <p className="qq-bot-muted">绑定接收目标后即可开启。</p>}
         {feedback('weekly')}

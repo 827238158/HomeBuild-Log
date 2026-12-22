@@ -28,7 +28,8 @@ HomeBuild Log 是本地优先的装修工作台：主题聚合长期事项，账
 - 账目：只记录付款、退款、收入；金额统一人民币，净支出为付款减退款再减收入。
 - 原付款登记退款：原付款保持，自动建立普通退款流水，`ledger_details.refund_of_record_id` 保存专用归属；支持部分与多次退款，服务端汇总额度与状态，未作废退款累计不得超过原付款。新增／编辑／作废恢复／删除在同事务保护父版本，来源删除同样受约束；关联双方不可单独隐藏，旧独立退款不自动匹配。网络结果不明时锁住原请求内容和标识，先确认结果；409核对仅更新同一请求版本，普通HTTP／代理失败不解锁。仅服务端CAS后回滚的 `refund_not_saved` 同请求回执允许修正，`refund_request_removed` 回执清理旧草稿，确认成功后再修改已有退款或明确新增另一笔。
 - 「待办与问题」默认打开独立周待办，`WeeklyTodos.tsx` 和 `api/weekly_todos.py` 按计划日读写 `weekly_todos`（0024），不计入正式记录和逾期统计。主题创建直接进入正式待办与问题。正式待办、普通问题和施工问题仍复用 `issue` 类型，状态为待处理、处理中、已完成。
-- 周待办首次勾选写入 UTC 完成时间，撤销清除，历史未知时间保留为空（0025）。列表按北京时间展示完成日期。已完成事项可手动补录或更正日期，按北京时间当天零点存储，未修改日期时保留原时间。`app/weekly_todo_push.py` 独立只读发送「未解决待办」和「本周已解决」，北京时间周一至周日，按记录的完成时间计入；同档次预登记以避免重启造成重复发送。直连 QQ，无模型或 Agent。
+- 周待办首次勾选写入 UTC 完成时间，撤销清除，历史未知时间保留为空（0025）。列表按北京时间展示完成日期。已完成事项可手动补录或更正日期，按北京时间当天零点存储，未修改日期时保留原时间。
+- QQ 主应用和独立服务复用 `backend/app/weekly_todo_push.py` 的调度、分档去重和结果记录，分别保存状态。更换接收目标会关闭推送与指令。迁移预检、切换与通知扩展见 `docs/qq-bot.md`。
 - 待办可选截止日期 `due_date`；无日期不推测。逾期为未完成且截止日期早于北京时间今天，未来7天包含今天至第六天，已完成不计入。
 - 装修概览在阶段分布之前列出未完成待办与问题、未归档调研；待办按截止日期优先，无日期排后，调研按最近更新优先，清单各自分批展开。`api/analytics.py` 的 `/overview` 提供两类完整集合及计数，沿用隐藏范围与旧调研状态归一；前端入口为 `AnalyticsViews.tsx`，调研直接打开专项页面。
 - 正式记录使用整数版本；编辑和替换关联须携带读取版本，服务端同事务原子校验，409返回最新记录。前端保留草稿逐项对照，不自动覆盖；追加进展、来源及关系变化也维护版本。前后端需配套升级，旧客户端缺少版本拒绝保存。
@@ -58,6 +59,7 @@ memory/CURRENT.md
 - 图表筛选：`EChart.tsx`、`ChartControls.tsx`／`chart-controls.css` 管理标题右侧纯图标分类与清除，不常显操作说明或已选项文字。传入 `selectedKey` 表示筛选模式，同项再点取消；未传时保留账本等明细动作。`hasActiveFilter`／`onClear` 支持无单一数据点的手动日期范围；空结果须保留清除入口。高亮由 `chartConfig.ts` 的 `withChartSelection` 作用于当前服务端数据，不补造完整分布。
 - 阅读页筛选折叠：`FilterDisclosure.tsx`／`filter-disclosure.css`；时间线、记录分析、搜索默认收起条件，分析类型标签和搜索关键词常显。面板隐藏不卸载，收起关闭Portal并恢复焦点，保持页面原有查询时机；页面接入在 `CoreViews.tsx`、`AnalyticsViews.tsx`。
 - 启动、测试、构建、部署、迁移：`memory/RUNBOOK.md`。
+- 历史界面审查与空间统计原始反馈：`docs/archive/`。后端临时测试目录与客户端的自动清理见 `backend/tests/runtime.py` 和 `backend/tests/conftest.py`。
 - 已知异常、环境坑、恢复方式：`memory/PITFALLS.md`。
 - 重要操作、部署、迁移或长期决策的历史事实：`memory/LOG.md`。
 - 数据库迁移：`backend/migrations/README.md`，再读当前 head 或目标迁移。
@@ -66,6 +68,7 @@ memory/CURRENT.md
 - AI 分阶段跟进：`memory/AI_FOLLOWUP.md`；提取与证据入口 `backend/app/api/extractions.py`，语音入口 `frontend/src/VoiceField.tsx`，版本保护 `backend/app/record_version.py`，冲突对照 `frontend/src/RecordConflict.tsx`。
 - 录入背景与关联：公共组件 `frontend/src/RecordAssociations.tsx`，账本/待办 `BusinessEntryForm.tsx`，调研专项接口 `backend/app/api/research.py`；复用既有关系表，无额外迁移。
 - 具体实现：优先用 `rg` 搜索代码入口、类型、接口、测试和样式。
+- API 用户与会话入口在 `backend/app/api/dependencies.py`，正式记录批量投影在 `backend/app/projections.py`，踩坑共用序列化在 `backend/app/pitfall_service.py`。前端记录分页与已选回显见 `RecordPages.tsx`，编辑和保存转换见 `RecordEditFields.tsx`，附件与 JSON 请求共用 `http.ts`。
 
 ## 检索规则
 

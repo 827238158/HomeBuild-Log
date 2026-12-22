@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MeasurementFields } from './MeasurementFields'
-import { defaultPayload, payloadForSave } from './DomainWorkspace'
+import { defaultPayload, payloadForSave } from './RecordEditFields'
 import { transcribeAudio } from './api'
 import { startVoiceRecording } from './voiceAudio'
 

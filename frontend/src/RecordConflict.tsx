@@ -1,6 +1,7 @@
+import { recordsById } from './RecordPages'
 import { useEffect, useState } from 'react'
 import { HttpError } from './http'
-import { listEntities, listRecords, listSpaces, type ProjectionRecord } from './domainApi'
+import { listEntities, listSpaces, type ProjectionRecord } from './domainApi'
 import { listTopics } from './topicsApi'
 import { recordStatusLabel } from './recordLabels'
 import './RecordConflict.css'
@@ -35,6 +36,8 @@ export function RecordConflict({ latest, draft, onResolve, onCancel }: {
   const [retry, setRetry] = useState(0)
   const keys = Object.keys(draft).filter(key => !['record_type', 'expected_version', 'source_refs', 'timezone', 'original_time_text'].includes(key)
     && JSON.stringify(draft[key] ?? null) !== JSON.stringify(latest[key] ?? null))
+  const relatedIds = JSON.stringify([...new Set([draft.related_record_ids, latest.related_record_ids]
+    .flatMap(value => Array.isArray(value) ? value.map(String) : []))])
   const referenceKeys = keys.filter(key => /_ids$|^(vendor_id|stage_id)$/.test(key)).join(',')
   useEffect(() => {
     let active = true
@@ -43,14 +46,14 @@ export function RecordConflict({ latest, draft, onResolve, onCancel }: {
       topic_ids: async () => (await listTopics()).items,
       space_ids: listSpaces, material_ids: () => listEntities('materials'),
       participant_ids: () => listEntities('participants'), vendor_id: () => listEntities('vendors'),
-      stage_id: () => listEntities('stages'), related_record_ids: async () => (await listRecords()).map(row => ({id:row.id,name:row.title})),
+      stage_id: () => listEntities('stages'), related_record_ids: async () => (await recordsById(JSON.parse(relatedIds))).map(row => ({id:row.id,name:row.title})),
     }
     void Promise.allSettled(referenceKeys.split(',').filter(key => loaders[key]).map(async key => {
       const rows = await loaders[key]()
       if (active) setNames(previous => ({...previous, [key]:Object.fromEntries(rows.map(row => [row.id,row.name]))}))
     })).then(results => { if (active) setNamesError(results.some(result => result.status === 'rejected')) })
     return () => { active = false }
-  }, [referenceKeys, retry])
+  }, [referenceKeys, relatedIds, retry])
   const valueText = (key: string, value: unknown): string => {
     if (referenceKeys.split(',').includes(key)) {
       const ids = Array.isArray(value) ? value.map(String) : value ? [String(value)] : []

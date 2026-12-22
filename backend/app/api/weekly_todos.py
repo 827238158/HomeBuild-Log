@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import case, delete, literal, select, update
 from sqlalchemy.orm import Session
 
-from app.api.domain import User, _db
+from app.api.dependencies import User, open_session
 from app.db_types import UTCDateTime
 from app.models import WeeklyTodo
 
@@ -41,7 +41,7 @@ class Changes(BaseModel):
 @router.get("")
 def list_week(request: Request, user: User, start: dt.date) -> list[TodoRow]:
     end = dt.date.fromordinal(min(start.toordinal() + 6, dt.date.max.toordinal()))
-    with _db(request) as db:
+    with open_session(request) as db:
         rows = db.scalars(
             select(WeeklyTodo)
             .where(WeeklyTodo.date.between(start, end))
@@ -52,7 +52,7 @@ def list_week(request: Request, user: User, start: dt.date) -> list[TodoRow]:
 
 @router.post("", status_code=201)
 def create_todo(request: Request, user: User, body: NewTodo) -> TodoRow:
-    with _db(request) as db, db.begin():
+    with open_session(request) as db, db.begin():
         row = WeeklyTodo(**body.model_dump())
         db.add(row)
         db.flush()
@@ -79,7 +79,7 @@ def change_todo(request: Request, user: User, todo_id: str, body: Changes) -> To
             raise HTTPException(422, "未完成的待办不能设置完成日期。")
         # 手动只选择日期，按北京时间当天零点保存，供周汇总归档。
         values["completed_at"] = dt.datetime.combine(completed_date, dt.time.min, BEIJING)
-    with _db(request) as db, db.begin():
+    with open_session(request) as db, db.begin():
         if done is True and completed_date is None:
             # 仅首次勾选记录完成时间，保留旧已完成事项的未知时间。
             completed_now = literal(dt.datetime.now(dt.UTC), type_=UTCDateTime())
@@ -111,7 +111,7 @@ def change_todo(request: Request, user: User, todo_id: str, body: Changes) -> To
 
 @router.delete("/{todo_id}", status_code=204)
 def remove_todo(request: Request, user: User, todo_id: str, version: Annotated[int, Query(gt=0)]):
-    with _db(request) as db, db.begin():
+    with open_session(request) as db, db.begin():
         result = db.execute(
             delete(WeeklyTodo).where(WeeklyTodo.id == todo_id, WeeklyTodo.version == version)
         )

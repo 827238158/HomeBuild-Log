@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-import tempfile
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from app.core.config import _hash_password
 from app.core.paths import build_storage_paths
+from tests.runtime import resources, temporary_root
 
 
 def _make_client() -> TestClient:
@@ -16,7 +15,7 @@ def _make_client() -> TestClient:
     from app.db import Base, create_database_engine
     from app.main import create_app
 
-    tmp_root = Path(tempfile.mkdtemp())
+    tmp_root = temporary_root()
     paths = build_storage_paths(tmp_root)
     paths.config.mkdir(parents=True, exist_ok=True)
 
@@ -30,8 +29,7 @@ def _make_client() -> TestClient:
     secrets = SecretsConfig(paths.config)
     app = create_app(storage_paths=paths, secrets=secrets)
     client = TestClient(app)
-    with client:
-        pass
+    resources.enter_context(client)
 
     engine = create_database_engine(paths.database_file)
     Base.metadata.create_all(engine)
@@ -129,7 +127,7 @@ class TestAuditLogging:
         from app.main import create_app
 
         # 无 token 的独立客户端
-        tmp_root = Path(tempfile.mkdtemp())
+        tmp_root = temporary_root()
         paths2 = build_storage_paths(tmp_root)
         paths2.config.mkdir(parents=True, exist_ok=True)
         (paths2.config / "secrets.json").write_text(

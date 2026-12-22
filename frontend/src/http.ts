@@ -68,7 +68,7 @@ async function responseError(response: Response): Promise<HttpError> {
   return new HttpError(code === 'record_version_conflict' ? detail : `${detail}（错误码：${code}）`, response.status, code, body.detail)
 }
 
-export async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function requestResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const { auth = true, headers, ...init } = options
   const response = await fetch(path.startsWith('http') ? path : `${API_BASE}${path}`, {
     ...init,
@@ -78,6 +78,7 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
       ...headers,
     },
   })
+  init.signal?.throwIfAborted()
   if (!response.ok) {
     if (response.status === 401 && auth) {
       clearToken()
@@ -85,6 +86,11 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
     }
     throw await responseError(response)
   }
+  return response
+}
+
+export async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await requestResponse(path, options)
   if (response.status === 204) return undefined as T
   return await response.json() as T
 }

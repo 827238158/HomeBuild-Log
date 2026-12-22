@@ -18,7 +18,8 @@ def upgrade() -> None:
     missing_orders = connection.scalar(
         sa.text(
             "SELECT COUNT(*) FROM procurement_details p LEFT JOIN ledger_details l "
-            "ON l.record_id=p.record_id AND l.ledger_kind='purchase_order' WHERE l.record_id IS NULL"
+            "ON l.record_id=p.record_id AND l.ledger_kind='purchase_order' "
+            "WHERE l.record_id IS NULL"
         )
     )
     missing_issues = connection.scalar(
@@ -57,8 +58,9 @@ def downgrade() -> None:
     )
     op.execute(
         sa.text(
-            "INSERT INTO procurement_details SELECT record_id,item_name,specification,quantity,quantity_unit,vendor_id,"
-            "order_number,order_total_minor,currency,promised_date,delivery_address,return_terms,acceptance_result "
+            "INSERT INTO procurement_details SELECT record_id,item_name,specification,"
+            "quantity,quantity_unit,vendor_id,order_number,order_total_minor,currency,"
+            "promised_date,delivery_address,return_terms,acceptance_result "
             "FROM ledger_details WHERE ledger_kind='purchase_order'"
         )
     )

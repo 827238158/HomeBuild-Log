@@ -1,3 +1,4 @@
+import { useRecordPages } from './RecordPages'
 import { VoiceField } from './VoiceField'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { listRecords, listPitfalls, type DomainRecord, type PitfallEntry } from './domainApi'
@@ -101,16 +102,18 @@ function ExistingContent({ topic, busy, onLink }: { topic: TopicDetail; busy: bo
     return () => { active = false }
   }, [retry])
   const query = search.trim().toLocaleLowerCase()
+  const page = useRecordPages(records, query, type)
   const candidates = [
-    ...records.map(record => ({ id: record.id, kind: 'record' as const, version: record.version, type: record.record_type, title: record.title, text: record.description ?? '', linked: topic.records.some(item => item.id === record.id) })),
+    ...page.rows.map(record => ({ id: record.id, kind: 'record' as const, version: record.version, type: record.record_type, title: record.title, text: record.description ?? '', linked: topic.records.some(item => item.id === record.id) })),
     ...pitfalls.map(pitfall => ({ id: pitfall.id, kind: 'pitfall' as const, version: undefined, type: 'pitfall', title: pitfall.description, text: '', linked: topic.pitfalls.some(item => item.id === pitfall.id) })),
   ].filter(item => (!type || item.type === type) && (!query || `${item.title} ${item.text}`.toLocaleLowerCase().includes(query)))
   return <div className="topic-linker">
     <div className="topic-toolbar"><label><span>搜索已有内容</span><input type="search" value={search} placeholder="搜索标题或内容" onChange={event => setSearch(event.target.value)} /></label><label><span>内容类型</span><Select aria-label="内容类型" value={type} onChange={event => setType(event.target.value)}><option value="">全部类型</option>{Object.entries(typeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label></div>
     {loading && <p role="status">正在读取已有内容…</p>}
     {error && <div><p role="alert" className="error-text">{error}</p><button type="button" className="topic-secondary" onClick={() => setRetry(value => value + 1)}>重试读取内容</button></div>}
-    {!loading && !error && candidates.length === 0 && <p className="muted">没有匹配的内容。</p>}
+    {!loading && !error && !page.loading && !page.error && candidates.length === 0 && <p className="muted">没有匹配的内容。</p>}
     {!loading && !error && <ul className="topic-link-results">{candidates.map(item => <li key={`${item.kind}:${item.id}`}><div><span className="muted">{typeLabels[item.type]}</span><p>{item.title}</p></div><button className="topic-secondary" type="button" disabled={busy || item.linked || topic.status === 'archived'} onClick={() => onLink(item.kind, item.id, item.version)} aria-label={`${item.linked ? '已关联' : '关联'}：${item.title}`}>{item.linked ? '已关联' : '关联'}</button></li>)}</ul>}
+    {!loading && !error && page.controls}
   </div>
 }
 

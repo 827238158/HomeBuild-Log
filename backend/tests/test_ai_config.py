@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-import uuid
 from pathlib import Path
 
 from app.core.config import SecretsConfig, _hash_password
+from tests.runtime import temporary_root
 
 
 def _config_dir(ai: dict) -> Path:
-    config_dir = Path(__file__).parent / ".runtime" / uuid.uuid4().hex / "config"
+    config_dir = temporary_root() / "config"
     config_dir.mkdir(parents=True)
     (config_dir / "secrets.json").write_text(
         json.dumps(

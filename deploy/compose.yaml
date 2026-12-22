@@ -2,7 +2,7 @@ name: homebuild-log
 
 services:
   app:
-    image: ${HOMEBUILD_IMAGE:-homebuild-log:4a-20260715}
+    image: ${HOMEBUILD_IMAGE:?请在 .env 指定带版本的 HomeBuild Log 镜像}
     pull_policy: never
     init: true
     restart: unless-stopped

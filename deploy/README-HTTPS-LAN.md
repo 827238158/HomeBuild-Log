@@ -1,6 +1,6 @@
 # HomeBuild Log 内网 HTTPS
 
-本文适用于已有真实数据、当前通过 `http://192.168.1.17:8000` 访问的 Ubuntu Docker 部署。先让 HTTPS 443 与 HTTP 8000 并行；只有电脑、手机、平板都信任证书并通过登录与录音验收后，才将 HTTP 改为仅本机访问。不要配置路由器公网端口映射。
+本文以已有[局域网 HTTP 入口](README-LAN.md)的 Ubuntu Docker 部署为例。请在仓库的 `deploy` 目录执行命令，按实际地址和网段替换 `192.168.1.17` 与 `192.168.1.0/24`。先让 HTTPS 443 与 HTTP 8000 并行；只有电脑、手机、平板都信任证书并通过登录与录音验收后，才将 HTTP 改为仅本机访问。不要配置路由器公网端口映射。
 
 ## 风险与准备
 
@@ -11,7 +11,13 @@
 
 ## 并行启动 HTTPS
 
-在 `/home/pawel/workspace/HomeBuild-Log/deploy` 的现有 `.env` 中保留 `HOMEBUILD_BIND_ADDRESS=192.168.1.17`、`HOMEBUILD_PORT=8000` 与现有 AI 密钥，加入：
+先备份现有 `.env`，记下输出的备份路径：
+
+```bash
+backup=$(mktemp "$HOME/homebuild-env-before-https.XXXXXX") && sudo cat .env > "$backup" && echo "$backup"
+```
+
+备份成功后，在现有 `.env` 中保留 `HOMEBUILD_BIND_ADDRESS=192.168.1.17`、`HOMEBUILD_PORT=8000` 与现有 AI 密钥，加入：
 
 ```dotenv
 HOMEBUILD_CADDY_IMAGE=caddy:2.11.4-alpine
@@ -21,12 +27,9 @@ HOMEBUILD_HTTPS_PORT=443
 HOMEBUILD_LAN_CIDR=192.168.1.0/24
 ```
 
-操作前先用权限受限的文件备份现有 `.env`。不要用 `.env.example` 覆盖真实 `.env`。以下命令不会构建或下载镜像：
+检查配置并使用本地镜像启动 Caddy：
 
 ```bash
-cd /home/pawel/workspace/HomeBuild-Log/deploy
-cp -p .env "$HOME/homebuild-env-before-https"
-chmod 600 "$HOME/homebuild-env-before-https"
 sudo docker compose --profile https --env-file .env config --quiet
 sudo docker compose --profile https --env-file .env up --detach --no-build caddy
 sudo docker compose --profile https --env-file .env ps
@@ -93,4 +96,4 @@ sudo ufw delete allow from 192.168.1.0/24 to 192.168.1.17 port 8000 proto tcp
 
 ## 后续应用更新
 
-长期更新沿用 Windows 修改、推送 GitHub、Ubuntu `git pull --ff-only origin main` 的路径。核对目标提交与迁移差异后，按 `memory/RUNBOOK.md` 使用一次性国内源 Dockerfile 构建新应用镜像，停写备份真实数据并校验，再更新 `.env` 中的 `HOMEBUILD_IMAGE`，运行 `docker compose --profile https --env-file .env up --detach --no-build`。检查新应用健康、数据库和 HTTPS 后再结束维护。保留 `.env` 中的 HTTPS 配置与 `homebuild-log_caddy_data` 卷；不要使用 `docker compose down -v`。
+按 [RUNBOOK 的源码更新流程](../memory/RUNBOOK.md#源码更新的默认路径) 更新应用，保留 `.env` 中的 HTTPS 配置与 `homebuild-log_caddy_data` 卷。更新后复查 443 健康接口。

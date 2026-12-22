@@ -9,6 +9,32 @@ const entities = { spaces: [{ id: 's', name: '客厅' }], materials: [], partici
 const record = (id: string, title: string, topic_ids: string[] = []): DomainRecord => ({ id, title, topic_ids, record_type: 'research', status: 'collecting', description: null, archived_at: null, source_refs: [] })
 
 describe('RecordAssociations', () => {
+  it('回显已选的归档记录，按页加载并搜索第 101 条记录', async () => {
+    const first = Array.from({ length: 100 }, (_, index) => record(String(index), '新记录' + index))
+    const old = { ...record('old', '历史已选'), archived_at: '2025-01-01' }
+    const more = record('more', '往期施工')
+    const list = vi.spyOn(api, 'listRecords').mockImplementation(async (_, archived, options) => {
+      expect(archived).toBe(true)
+      if (options?.ids) return [old]
+      return [more]
+    })
+    try {
+      const onChange = vi.fn()
+      render(<RecordAssociations entities={entities} records={first} payload={{ related_record_ids: ['old'] }} onChange={onChange} />)
+      fireEvent.click(screen.getByRole('button', { name: /更多信息与关联/ }))
+      fireEvent.click(await screen.findByRole('button', { name: /关联记录.*历史已选/ }))
+      fireEvent.click(screen.getByRole('button', { name: '加载更多记录' }))
+      await screen.findByRole('checkbox', { name: /往期施工/ })
+      expect(list).toHaveBeenCalledWith(undefined, true, expect.objectContaining({ offset: 100 }))
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: '往期' } })
+      await waitFor(() => expect(list).toHaveBeenCalledWith(undefined, true, expect.objectContaining({ q: '往期', offset: 0 })))
+      fireEvent.click(await screen.findByRole('checkbox', { name: /往期施工/ }))
+      expect(onChange).toHaveBeenCalledWith('related_record_ids', ['old', 'more'])
+    } finally {
+      list.mockRestore()
+    }
+  })
+
   it('创建背景校验只检查必填，实际ID有效性交给服务端', () => {
     expect(requiredRecordContextError({})).toBe('请选择至少一个空间')
     expect(requiredRecordContextError({ space_ids: [' ', null] })).toBe('请选择至少一个空间')

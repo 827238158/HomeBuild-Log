@@ -5,14 +5,17 @@ import datetime as dt
 import json
 import sqlite3
 import time
+from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app import qq_bot_commands, qq_bot_gateway, qq_bot_migrate
+from app import qq_bot_commands, qq_bot_gateway, qq_bot_migrate, weekly_todo_push
 from app.api import qq_bot
 from app.core.config import CONFIG_FILE_NAME, SecretsConfig, _hash_password
 from app.core.paths import build_storage_paths
 from app.main import create_app
+from app.qq_bot_client import send_messages
 from app.qq_bot_gateway import target_from_event
 from app.qq_bot_store import STATE_FILENAME, BotStore
 from app.weekly_todo_push import BEIJING
@@ -104,7 +107,7 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
 
 def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
     store = BotStore(tmp_path / STATE_FILENAME)
-    with sqlite3.connect(store.path) as db:
+    with closing(sqlite3.connect(store.path)) as db, db:
         db.execute("CREATE TABLE bot(id PRIMARY KEY, app_id, app_secret, recipient_kind, "
                    "recipient, enabled)")
         db.execute("INSERT INTO bot VALUES(1, '1001', 'secret', 'private', 'user', 1)")
@@ -113,7 +116,7 @@ def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
     store.set_enabled(True, commands=True)
     store.set_enabled(False)
     database = tmp_path / "todos.db"
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("CREATE TABLE weekly_todos(id, date, text, done, completed_at, created_at)")
         db.execute("INSERT INTO weekly_todos VALUES(1,'2026-01-01','量尺寸',0,NULL,1)")
     replies = []
@@ -252,10 +255,75 @@ def test_cli_import_uses_existing_credentials_and_attempts(tmp_path, monkeypatch
     assert "migration-secret" not in capsys.readouterr().out
     store = BotStore(destination)
     assert store.read().recipient == "GROUP1"
+    monkeypatch.setattr("sys.argv", args + ["--check"])
+    qq_bot_migrate.main()
+    store.set_enabled(True, commands=True)
+    for flags in (["--check"], []):
+        monkeypatch.setattr("sys.argv", args + flags)
+        with pytest.raises(SystemExit):
+            qq_bot_migrate.main()
+    store.set_enabled(False, commands=True)
     assert not store.read().enabled
     store.set_enabled(True)
     assert store.claim_weekly(slot) is None
+    store.save_credentials("2002", "different-secret")
+    before = destination.read_bytes()
+    monkeypatch.setattr("sys.argv", args + ["--check"])
+    with pytest.raises(SystemExit):
+        qq_bot_migrate.main()
+    assert destination.read_bytes() == before
 
 
 def test_legacy_volume_can_be_empty_before_the_first_scheduled_send(tmp_path):
     assert qq_bot_migrate.scheduled_attempts(tmp_path / "sends.sqlite3") == []
+
+
+def test_rebinding_resets_permissions_only_when_target_changes(tmp_path):
+    store = BotStore(tmp_path / STATE_FILENAME)
+    store.initialize()
+    config = store.save_credentials("1001", "secret")
+    store.set_recipient(config, "group", "old")
+    store.set_enabled(True)
+    store.set_enabled(True, commands=True)
+    store.set_recipient(config, "group", "old")
+    assert store.read().enabled and store.read().commands_enabled
+    slot = dt.datetime.now(BEIJING)
+    assert store.claim_weekly(slot)
+    store.set_recipient(config, "group", "new")
+    assert not store.read().enabled and not store.read().commands_enabled
+    assert not store.last_push()
+    store.set_enabled(True)
+    assert not store.claim_weekly(slot)
+    store.set_recipient(config, "private", "new")
+    assert not store.read().enabled
+
+
+def test_weekly_read_failure_and_partial_delivery_are_not_retried(tmp_path, monkeypatch):
+    store = BotStore(tmp_path / STATE_FILENAME)
+    store.initialize()
+    store.import_legacy("1001", "secret", "group", "target", [])
+    store.set_enabled(True)
+    service = qq_bot.BotService(store, tmp_path / "missing.db")
+    slot = dt.datetime.now(BEIJING)
+    calls = []
+
+    def request(path, payload, stage, headers=None):
+        if not headers:
+            return {"access_token": "token"}
+        calls.append(stage)
+        return {"id": "ok"} if len(calls) == 1 else {}
+
+    def deliver(*args):
+        send_messages(*args, request=request)
+
+    monkeypatch.setattr(qq_bot, "send_messages", deliver)
+    service.send_weekly(slot, slot)
+    assert "读取清单失败" in service.status()["last_push"]["detail"]
+    monkeypatch.setattr(weekly_todo_push, "read_lists", lambda *_: (["长" * 500] * 2, []))
+    service.send_weekly(slot, slot)
+    assert not calls
+    later = weekly_todo_push.next_slot(slot)
+    service.send_weekly(later, later)
+    service.send_weekly(later, later)
+    assert len(calls) == 2
+    assert "1/2" in BotStore(store.path).last_push()["detail"]

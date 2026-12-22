@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import datetime as dt
 import json
 import logging
 import sqlite3
-import time
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.qq_bot_client import post, send_messages
+from app.qq_bot_client import PageError, post, send_messages
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 SEND_TIMES = (dt.time(9, 30), dt.time(19, 30))
@@ -103,36 +104,73 @@ def send(pages: list[str], config: dict) -> None:
     LOG.info("QQ 已受理周待办，共 %d 页", len(pages))
 
 
+def claim_attempt(db: sqlite3.Connection, slot: dt.datetime) -> bool:
+    # 先登记再发送，超时或重启时不重复提交结果未知的消息。
+    cutoff = (slot - dt.timedelta(days=7)).isoformat()
+    db.execute("DELETE FROM attempts WHERE slot < ?", (cutoff,))
+    result = db.execute("INSERT OR IGNORE INTO attempts VALUES (?)", (slot.isoformat(),))
+    if not result.rowcount:
+        return False
+    db.execute("DELETE FROM weekly_result")
+    db.execute("INSERT INTO weekly_result VALUES (?, ?)", (slot.isoformat(), "已登记，结果待确认"))
+    return True
+
+
 def claim_slot(state: Path, slot: dt.datetime) -> bool:
-    # 发送前登记，超时或重启时不重复提交结果未知的消息。
     with closing(sqlite3.connect(state)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS attempts (slot TEXT PRIMARY KEY)")
-        cutoff = (slot - dt.timedelta(days=7)).isoformat()
-        db.execute("DELETE FROM attempts WHERE slot < ?", (cutoff,))
-        result = db.execute("INSERT OR IGNORE INTO attempts VALUES (?)", (slot.isoformat(),))
-        return result.rowcount == 1
+        db.execute("CREATE TABLE IF NOT EXISTS weekly_result (slot TEXT PRIMARY KEY, detail TEXT)")
+        return claim_attempt(db, slot)
 
 
-def run(database: Path, config_path: Path, state: Path) -> None:
-    now = dt.datetime.now(BEIJING)
-    counts = tuple(map(len, read_lists(database, now)))
-    LOG.info("周待办只读查询通过，未解决 %d 项、本周已解决 %d 项", *counts)
-    slot = next_slot(now)
+def deliver_weekly(
+    database: Path, state: Path, slot: dt.datetime, now: dt.datetime,
+    deliver: Callable[[list[str]], None],
+) -> None:
+    stage = "读取清单"
+    try:
+        pages = render_pages(*read_lists(database, now), now)
+        stage = "发送"
+        deliver(pages)
+        detail = f"QQ 已受理全部 {len(pages)} 页"
+        LOG.info("%s %s", slot.isoformat(), detail)
+    except PageError as exc:
+        detail = f"QQ 已受理 {exc.accepted}/{len(pages)} 页，其余未确认"
+        LOG.warning("%s %s", slot.isoformat(), detail)
+    except (RuntimeError, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        detail = f"{stage}失败，请检查配置和日志"
+        LOG.warning("%s %s %s", slot.isoformat(), detail, type(exc).__name__)
+    # 换群后原结果已清除，旧请求不得覆盖新目标状态。
+    with closing(sqlite3.connect(state)) as db, db:
+        db.execute("UPDATE weekly_result SET detail = ? WHERE slot = ?", (detail, slot.isoformat()))
+
+
+async def run_schedule(dispatch: Callable[[dt.datetime, dt.datetime], None]) -> None:
+    slot = next_slot(dt.datetime.now(BEIJING))
     while True:
         LOG.info("下次计划 %s", slot.isoformat(timespec="minutes"))
         while (now := dt.datetime.now(BEIJING)) < slot:
-            time.sleep(min(30.0, (slot - now).total_seconds()))
-        # 熄机或时钟跃进时跳过过期档次。
+            await asyncio.sleep(min(30, (slot - now).total_seconds()))
         if now < slot + dt.timedelta(minutes=1):
             try:
-                if claim_slot(state, slot):
-                    config = json.loads(config_path.read_text(encoding="utf-8"))
-                    send(render_pages(*read_lists(database, now), now), config)
-            except RuntimeError as exc:
-                LOG.error("本次推送失败：%s", exc)
-            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+                await asyncio.to_thread(dispatch, slot, now)
+            except (RuntimeError, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
                 LOG.error("本次推送失败：%s", type(exc).__name__)
-        slot = next_slot(max(now, slot))
+        slot = next_slot(now)
+
+
+def run(database: Path, config_path: Path, state: Path) -> None:
+    counts = tuple(map(len, read_lists(database, dt.datetime.now(BEIJING))))
+    LOG.info("周待办只读查询通过，未解决 %d 项、本周已解决 %d 项", *counts)
+
+    def deliver(pages: list[str]) -> None:
+        send(pages, json.loads(config_path.read_text(encoding="utf-8")))
+
+    def dispatch(slot: dt.datetime, now: dt.datetime) -> None:
+        if claim_slot(state, slot):
+            deliver_weekly(database, state, slot, now, deliver)
+
+    asyncio.run(run_schedule(dispatch))
 
 
 def main() -> None:

@@ -9,18 +9,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import User, open_session
 from app.api.domain import (
-    User,
     _archive_text,
     _current_project,
-    _db,
     _get_record,
     _lock_archive_write,
     _now,
 )
-from app.api.pitfalls import _get_pitfall, _pitfall_json
 from app.audit import log_audit
 from app.domain_models import DEFAULT_PROJECT_ID
+from app.pitfall_service import get_pitfall, pitfall_json
 from app.projections import serialize_records
 from app.record_version import bump_record_version
 from app.topic_models import IssueActivity, Topic
@@ -90,7 +89,7 @@ def _detail(db: Session, item: Topic) -> dict[str, Any]:
     records = topic_records(db, item.id)
     projections = serialize_records(db, records)
     return {**_json(item), "records": [projections[row.id] for row in records],
-            "pitfalls": [_pitfall_json(row, db) for row in topic_pitfalls(db, item.id)]}
+            "pitfalls": [pitfall_json(row, db) for row in topic_pitfalls(db, item.id)]}
 
 
 def _commit(db: Session) -> None:
@@ -114,7 +113,7 @@ def _flush(db: Session) -> None:
 @router.get("/topics")
 def list_topics(request: Request, user: User, search: str = "",
                 state: Literal["all", "active", "archived"] = "all") -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         rows = db.scalars(select(Topic).where(Topic.project_id == DEFAULT_PROJECT_ID)
                           .order_by(Topic.updated_at.desc(), Topic.id)).all()
@@ -133,7 +132,7 @@ def list_topics(request: Request, user: User, search: str = "",
 
 @router.post("/topics", status_code=201)
 def create_topic(request: Request, body: TopicInput, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         # 主题页和记录表单共用查重，查询与写入在同一事务中完成。
         _lock_archive_write(db)
@@ -152,7 +151,7 @@ def create_topic(request: Request, body: TopicInput, user: User) -> dict:
 
 @router.get("/topics/{topic_id}")
 def detail(topic_id: str, request: Request, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         return _detail(db, get_topic(db, topic_id))
     finally:
@@ -161,7 +160,7 @@ def detail(topic_id: str, request: Request, user: User) -> dict:
 
 @router.patch("/topics/{topic_id}")
 def update(topic_id: str, request: Request, body: TopicUpdate, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         payload = body.model_dump(exclude_unset=True)
         if "name" in payload:
@@ -186,7 +185,7 @@ def update(topic_id: str, request: Request, body: TopicUpdate, user: User) -> di
 
 @router.get("/topics/{topic_id}/overview")
 def overview(topic_id: str, request: Request, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         get_topic(db, topic_id)
         records = [row for row in topic_records(db, topic_id)
@@ -204,7 +203,7 @@ def activities(topic_id: str, request: Request, user: User,
                                     "research", "pitfall"] | None = None,
                offset: int = Query(default=0, ge=0),
                limit: int = Query(default=30, ge=1, le=100)) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         get_topic(db, topic_id)
         items = topic_activities(db, topic_id, record_type)
@@ -216,7 +215,7 @@ def activities(topic_id: str, request: Request, user: User,
 
 def _link(topic_id: str, object_id: str, request: Request, kind: str, remove: bool,
           expected_version: int | None = None) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         topic = get_topic(db, topic_id)
         if kind == "record":
@@ -225,7 +224,7 @@ def _link(topic_id: str, object_id: str, request: Request, kind: str, remove: bo
             ids = get_record_topic_ids(db, item.id)
             replace = replace_record_topics
         else:
-            item = _get_pitfall(db, object_id)
+            item = get_pitfall(db, object_id)
             ids = get_pitfall_topic_ids(db, item.id)
             replace = replace_pitfall_topics
         updated = [value for value in ids if value != topic_id] if remove else [*ids, topic_id]
@@ -273,7 +272,7 @@ def _issue_items(db: Session, record_id: str) -> dict:
 
 @router.get("/records/{record_id}/activities")
 def issue_activities(record_id: str, request: Request, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         return _issue_items(db, record_id)
     finally:
@@ -282,7 +281,7 @@ def issue_activities(record_id: str, request: Request, user: User) -> dict:
 
 @router.post("/records/{record_id}/activities", status_code=201)
 def append_note(record_id: str, request: Request, body: NoteInput, user: User) -> dict:
-    db = _db(request)
+    db = open_session(request)
     try:
         _issue_items(db, record_id)
         content = body.content.strip()

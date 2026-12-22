@@ -8,6 +8,7 @@ import jwt
 from fastapi.testclient import TestClient
 
 from app.core.config import SecretsConfig, _hash_password, _verify_hash
+from tests.runtime import resources, temporary_root
 
 
 def test_hash_and_verify():
@@ -60,7 +61,7 @@ def _create_client(with_password: str = "test-password") -> tuple[TestClient, st
     """创建带预置密码的测试客户端，返回 (client, password)。"""
     from app.core.paths import build_storage_paths
 
-    tmp_root = Path(tempfile.mkdtemp())
+    tmp_root = temporary_root()
     paths = build_storage_paths(tmp_root)
 
     # 手工初始化：不触发 console print
@@ -80,9 +81,7 @@ def _create_client(with_password: str = "test-password") -> tuple[TestClient, st
     app = create_app(storage_paths=paths, secrets=secrets)
     client = TestClient(app)
 
-    # 强制触发 lifespan 初始化
-    with client:
-        pass
+    resources.enter_context(client)
 
     return client, with_password
 
@@ -127,7 +126,7 @@ class TestTokenVerification:
         from app.core.config import SecretsConfig
         from app.core.paths import build_storage_paths
 
-        tmp_root = Path(tempfile.mkdtemp())
+        tmp_root = temporary_root()
         paths = build_storage_paths(tmp_root)
         paths.config.mkdir(parents=True, exist_ok=True)
 
