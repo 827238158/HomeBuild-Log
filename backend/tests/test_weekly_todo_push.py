@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 
 from app import weekly_todo_push as push
+from app.qq_bot_client import send_messages
 
 
 def test_beijing_slots_wrap_to_next_day():
@@ -56,12 +57,7 @@ def test_heading_displays_beijing_week_range_across_new_year():
     assert message.splitlines()[0] == "装修周待办 · 本周 12-28 至 01-03"
 
 
-def test_claim_once_and_send_without_reply_ids(tmp_path, monkeypatch):
-    slot = dt.datetime(2026, 12, 21, 17, tzinfo=push.BEIJING)
-    path = tmp_path / "sends.sqlite3"
-    assert push.claim_slot(path, slot)
-    assert not push.claim_slot(path, slot)
-    assert push.claim_slot(path, push.next_slot(slot))
+def test_send_without_reply_ids():
     sent = []
 
     def fake_post(path, payload, stage, headers=None):
@@ -70,8 +66,7 @@ def test_claim_once_and_send_without_reply_ids(tmp_path, monkeypatch):
         sent.append((path, payload, headers))
         return {"id": "ok"}
 
-    monkeypatch.setattr(push, "post", fake_post)
-    push.send(["清单"], {"appId": "1000", "appSecret": "placeholder", "recipient": "test"})
+    send_messages(["清单"], "1000", "placeholder", "private", "test", request=fake_post)
     assert sent == [
         ("/v2/users/test/messages", {"content": "清单", "msg_type": 0},
          {"Authorization": "QQBot test", "X-Union-Appid": "1000"}),

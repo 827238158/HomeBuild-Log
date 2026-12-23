@@ -34,7 +34,6 @@ COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/dist/
 COPY docker/entrypoint.sh /usr/local/bin/homebuild-entrypoint
 
 RUN mkdir -p /app/.local-data \
-    && install -d -o 10001 -g 10001 -m 0750 /state \
     && chown -R 10001:10001 /app/.local-data \
     && chmod 0755 /usr/local/bin/homebuild-entrypoint
 

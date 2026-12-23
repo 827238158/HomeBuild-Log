@@ -74,7 +74,7 @@ Remove-Item -LiteralPath $tarPath -Force
 
 # 复制部署材料，并生成不带 BOM 的 Linux 校验文件和环境配置。
 $deployFiles = @(
-    'deploy/Caddyfile', 'deploy/compose.yaml', 'deploy/compose.qq.yaml',
+    'deploy/Caddyfile', 'deploy/compose.yaml',
     'deploy/deploy.sh', 'deploy/import-data.sh', 'deploy/offline.sh', 'deploy/quick-start.sh',
     'deploy/rollback.sh', 'deploy/upgrade.sh', 'deploy/verify.sh', 'deploy/README-UBUNTU.md',
     'deploy/README-DOCKER-QUICKSTART.md', 'deploy/README-HTTPS-LAN.md', 'deploy/README-LAN.md'

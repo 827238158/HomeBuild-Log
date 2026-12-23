@@ -58,9 +58,9 @@ class BotStore:
             yield db
 
     @staticmethod
-    def _read(db: sqlite3.Connection, commands: str = "commands_enabled") -> BotConfig | None:
+    def _read(db: sqlite3.Connection) -> BotConfig | None:
         row = db.execute(
-            f"SELECT app_id, app_secret, recipient_kind, recipient, enabled, {commands} "
+            "SELECT app_id, app_secret, recipient_kind, recipient, enabled, commands_enabled "
             "FROM bot WHERE id = 1"
         ).fetchone()
         return BotConfig(*row[:4], bool(row[4]), bool(row[5])) if row else None
@@ -122,31 +122,3 @@ class BotStore:
             if config is None or not config.enabled or not config.recipient:
                 return None
             return config if claim_attempt(db, slot) else None
-
-    @staticmethod
-    def _validate_import(current: BotConfig | None, source: BotConfig) -> None:
-        if current and current != source:
-            raise ValueError("已有其他 Bot 配置或推送、指令已开启，请核对后再迁移。")
-
-    def check_import(self, source: BotConfig) -> None:
-        if not self.path.exists():
-            return
-        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            columns = {row[1] for row in db.execute("PRAGMA table_info(bot)")}
-            if columns:
-                commands = "commands_enabled" if "commands_enabled" in columns else "0"
-                self._validate_import(self._read(db, commands), source)
-
-    def import_legacy(
-        self, app_id: str, app_secret: str, recipient_kind: str,
-        recipient: str, slots: list[str],
-    ) -> None:
-        source = BotConfig(app_id, app_secret, recipient_kind, recipient)
-        with self._transaction() as db:
-            self._validate_import(self._read(db), source)
-            db.execute(
-                "INSERT OR IGNORE INTO bot (id, app_id, app_secret, recipient_kind, recipient) "
-                "VALUES (1, ?, ?, ?, ?)",
-                (app_id, app_secret, recipient_kind, recipient),
-            )
-            db.executemany("INSERT OR IGNORE INTO attempts VALUES (?)", [(slot,) for slot in slots])

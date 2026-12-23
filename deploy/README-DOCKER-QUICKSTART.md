@@ -31,4 +31,6 @@ sudo docker compose --env-file .env up --detach app
 
 SQLite、附件和管理员配置都保存在 `deploy/.local-data/`。更新前保留可验证的数据副本。快速启动可重试相同版本，已有部署切换版本按 [源码更新流程](../memory/RUNBOOK.md#源码更新的默认路径) 操作。
 
-可选配置见 [内网 HTTPS](README-HTTPS-LAN.md)、[离线部署](README-UBUNTU.md) 和 [QQ 周待办推送](../memory/RUNBOOK.md#qq-周待办推送)。
+QQ Bot 已内置在主应用中。登录后打开「维护 → QQ Bot」，保存凭据、绑定群聊或私聊并发送测试消息，再按需开启 QQ 指令和周待办推送。
+
+其他可选配置见 [内网 HTTPS](README-HTTPS-LAN.md) 和 [离线部署](README-UBUNTU.md)。

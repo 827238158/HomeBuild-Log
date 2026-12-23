@@ -1,6 +1,6 @@
 # QQ Bot 使用与开发指南
 
-每套 HomeBuild Log 可配置一个 QQ 机器人，绑定一个接收目标（一个 QQ 群或一个私聊）。软件自带周待办推送，其他通知功能可在后端复用同一个发送入口。
+Windows 和 Ubuntu Docker 版均已内置 QQ Bot，随主应用启动。每套 HomeBuild Log 可配置一个 QQ 机器人，绑定一个接收目标（一个 QQ 群或一个私聊）。软件自带周待办推送，其他通知功能可在后端复用同一个发送入口。
 
 ## 接入自己的 QQ 机器人
 
@@ -73,30 +73,3 @@
    Set-Location backend
    python -m pytest tests/test_qq_bot.py tests/test_qq_command_gateway.py tests/test_weekly_todo_push.py
    ```
-
-## 接续旧 Ubuntu 推送
-
-本节适用于原先通过独立 Compose 服务运行周待办推送的实例。先用新镜像验证应用健康，并保证新设置页的周待办推送和指令均关闭。预检同时核对已有配置，若已配置其他 Bot 或目标，先核对配置，预检通过前保持旧服务运行。以下导入保留原 Bot、接收目标和已登记的时段。准备旧凭据文件绝对路径、旧容器 `/state` 对应的 Docker 卷名、旧服务读取凭据的附加组 GID、新应用镜像标签，以及新应用使用的 `.local-data` 绝对路径。可通过现有 Compose 配置和容器挂载信息核对路径与卷名。
-
-在 Ubuntu 宿主机设置 `qq_credentials`、`qq_state_volume`、`qq_config_gid`、`homebuild_image` 和 `homebuild_data` 后执行：
-
-```sh
-import_qq_bot() {
-  docker volume inspect "$qq_state_volume" >/dev/null || return
-  docker run --rm --network none --read-only --cap-drop ALL \
-    --user 10001:10001 --group-add "$qq_config_gid" \
-    --mount "type=bind,source=$qq_credentials,target=/run/old-qq-credentials.json,readonly" \
-    --mount "type=volume,source=$qq_state_volume,target=/run/old-qq-state,readonly" \
-    --mount "type=bind,source=$homebuild_data,target=/app/.local-data" \
-    --entrypoint python "$homebuild_image" -m app.qq_bot_migrate \
-    --credentials /run/old-qq-credentials.json --state /run/old-qq-state/sends.sqlite3 "$@"
-}
-
-import_qq_bot --check
-```
-
-1. 预检通过后，在两个发送档次之间，从实际使用的旧 Compose 项目停止 `weekly-todo-push`，并核对旧容器已停止。
-2. 执行 `import_qq_bot` 正式导入。确认页面显示原接收目标，再按需发送测试消息。测试消息实收后打开周待办推送，核对下一次推送时间。
-3. 在下一计划档次确认 QQ 群内只收到一份清单。保留旧服务配置和卷，直到完成验收。
-
-导入可以在新端推送和指令均关闭且配置一致时重试。如果导入或切换失败，先确保新端推送关闭，再恢复旧服务。若新调度已经登记过发送时段，请在档次之间恢复，并先核对旧服务接下来要发送的档次。

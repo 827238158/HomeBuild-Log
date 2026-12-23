@@ -87,38 +87,14 @@ $env:MIMO_API_KEY = "你的 MiMo Key"
 
 ## QQ 周待办推送
 
-使用「维护 → QQ Bot」配置私聊、群聊或开发新通知时，见 [QQ Bot 使用与开发指南](../docs/qq-bot.md)。以下命令用于维护旧版独立 Compose 推送服务。升级已有旧服务时，按[接续旧 Ubuntu 推送](../docs/qq-bot.md#接续旧-ubuntu-推送)操作。
+Windows 和 Ubuntu Docker 版均已内置 QQ Bot。保持主应用运行并确保它能访问 QQ 平台。每套应用绑定一个群或一个私聊。
 
-### 旧版独立推送配置
+1. **绑定**。登录后打开「维护 → QQ Bot」，保存 QQ 开放平台的 App ID 和密钥。选择接收目标，点「开始绑定」。在目标群里 @机器人 并发送绑定码，私聊则直接发送绑定码。回到设置页核对目标并点「确认绑定」。
+2. **测试主动发送**。点「发送测试消息」，在目标会话确认实收。群聊需由群主开启机器人的主动发言权限。
+3. **测试指令回复**。打开「开启 QQ 指令」，在绑定群里 @机器人 并发送 `/待办`，私聊直接发送 `/待办`。核对回复与软件里的未完成事项是否一致。群内所有成员都能查询并看到回复。
+4. **按需开启定时推送**。打开「开启周待办推送」，核对页面的下次推送时间。每天北京时间 09:30 和 19:30，确认目标会话各收到一份清单，包含未完成事项和本周已完成事项。此开关与指令开关相互独立。
 
-1. 先启动 Ubuntu 主应用，确认本机已有包含推送模块的主应用镜像，业务数据库已迁移到 `0025` 或更新版本。
-2. 准备 `~/.config/homebuild-qq/credentials.json`，填写 `appId`、`appSecret`、`recipient`。群发填写目标群标识并设置 `"recipientKind": "group"`，由群主开启主动发言。凭据目录和文件权限分别设为 `0700` 和 `0640`。
-3. 在 `~/.local/share/homebuild-qq/push.env` 中设置 `HOMEBUILD_QQ_IMAGE`（本机镜像名）、`HOMEBUILD_QQ_DATABASE_DIR`（SQLite 所在目录的绝对路径）、`HOMEBUILD_QQ_CONFIG_GID`（凭据文件的宿主组 ID）。凭据放在其他位置时，再设置 `HOMEBUILD_QQ_CREDENTIALS_FILE` 为绝对路径。Compose 只读挂载数据库和凭据，独立卷保存推送档次登记。
-4. 从仓库根目录执行预检，成功后启动并查看状态。预检只验证本地配置和数据可读性、显示数量和下次计划。启动后会在计划档次向配置的目标发送消息。
-
-   ```sh
-   qq_dir="$HOME/.local/share/homebuild-qq"
-   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml run --rm --no-deps -T weekly-todo-push --check &&
-   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml up -d weekly-todo-push &&
-   docker compose --env-file "$qq_dir/push.env" --project-name homebuild-qq --file deploy/compose.qq.yaml ps
-   ```
-
-### 查看现有群发服务
-
-在现有部署机上使用已配置的 `push.group.env` 和 `compose.group.yaml`，依次查看状态、近期日志，或单独运行预检。以下命令均不会发送消息。
-
-```sh
-qq_dir="$HOME/.local/share/homebuild-qq"
-docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" ps
-docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" logs --tail 20 weekly-todo-push
-docker compose --env-file "$qq_dir/push.group.env" --project-name homebuild-qq --file "$qq_dir/compose.group.yaml" run --rm --no-deps -T weekly-todo-push --check
-```
-
-若恢复到 `0025` 之前的数据库，先停止该推送服务。
-
-### Windows 本地预检
-
-Windows 可在 `backend` 目录用同一个项目解释器运行 `python -m app.weekly_todo_push --check --db <临时数据库> --config <含占位值的JSON>`。临时数据库需迁移到当前 head。
+平台权限、绑定排查和通用接口扩展见 [QQ Bot 使用与开发指南](../docs/qq-bot.md)。
 
 ## Docker 部署
 

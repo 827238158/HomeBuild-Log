@@ -7,10 +7,9 @@ import sqlite3
 import time
 from contextlib import closing
 
-import pytest
 from fastapi.testclient import TestClient
 
-from app import qq_bot_commands, qq_bot_gateway, qq_bot_migrate, weekly_todo_push
+from app import qq_bot_commands, qq_bot_gateway, weekly_todo_push
 from app.api import qq_bot
 from app.core.config import CONFIG_FILE_NAME, SecretsConfig, _hash_password
 from app.core.paths import build_storage_paths
@@ -151,16 +150,16 @@ def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
     assert store.claim_weekly(dt.datetime.now(BEIJING))
 
 
-def test_import_and_restart_cannot_repeat_the_same_slot(tmp_path):
+def test_restart_cannot_repeat_the_same_slot(tmp_path):
     path = tmp_path / STATE_FILENAME
     store = BotStore(path)
     store.initialize()
     slot = dt.datetime(2026, 12, 21, 9, 30, tzinfo=BEIJING)
-    source = ("1001", "test-secret", "group", "GROUP1", [slot.isoformat()])
-    store.import_legacy(*source)
-    store.import_legacy(*source)
+    config = store.save_credentials("1001", "test-secret")
+    store.set_recipient(config, "group", "GROUP1")
     assert not store.read().enabled
     store.set_enabled(True)
+    assert store.claim_weekly(slot).recipient == "GROUP1"
     assert BotStore(path).claim_weekly(slot) is None
     later = slot.replace(hour=19)
     assert BotStore(path).claim_weekly(later).recipient == "GROUP1"
@@ -232,52 +231,6 @@ def test_gateway_identifies_and_waits_until_ready(monkeypatch):
     assert sent[0]["d"]["intents"] == 1 << 25
 
 
-def test_cli_import_uses_existing_credentials_and_attempts(tmp_path, monkeypatch, capsys):
-    credentials = tmp_path / "credentials.json"
-    credentials.write_text(json.dumps({
-        "appId": "1001", "appSecret": "migration-secret", "recipientKind": "group",
-        "recipient": "GROUP1",
-    }), encoding="utf-8")
-    legacy = tmp_path / "sends.sqlite3"
-    slot = dt.datetime(2026, 12, 21, 9, 30, tzinfo=BEIJING)
-    from app.weekly_todo_push import claim_slot
-    assert claim_slot(legacy, slot)
-    destination = tmp_path / STATE_FILENAME
-    args = [
-        "qq_bot_migrate", "--credentials", str(credentials), "--state", str(legacy),
-        "--destination", str(destination),
-    ]
-    monkeypatch.setattr("sys.argv", args + ["--check"])
-    qq_bot_migrate.main()
-    assert not destination.exists()
-    monkeypatch.setattr("sys.argv", args)
-    qq_bot_migrate.main()
-    assert "migration-secret" not in capsys.readouterr().out
-    store = BotStore(destination)
-    assert store.read().recipient == "GROUP1"
-    monkeypatch.setattr("sys.argv", args + ["--check"])
-    qq_bot_migrate.main()
-    store.set_enabled(True, commands=True)
-    for flags in (["--check"], []):
-        monkeypatch.setattr("sys.argv", args + flags)
-        with pytest.raises(SystemExit):
-            qq_bot_migrate.main()
-    store.set_enabled(False, commands=True)
-    assert not store.read().enabled
-    store.set_enabled(True)
-    assert store.claim_weekly(slot) is None
-    store.save_credentials("2002", "different-secret")
-    before = destination.read_bytes()
-    monkeypatch.setattr("sys.argv", args + ["--check"])
-    with pytest.raises(SystemExit):
-        qq_bot_migrate.main()
-    assert destination.read_bytes() == before
-
-
-def test_legacy_volume_can_be_empty_before_the_first_scheduled_send(tmp_path):
-    assert qq_bot_migrate.scheduled_attempts(tmp_path / "sends.sqlite3") == []
-
-
 def test_rebinding_resets_permissions_only_when_target_changes(tmp_path):
     store = BotStore(tmp_path / STATE_FILENAME)
     store.initialize()
@@ -301,7 +254,8 @@ def test_rebinding_resets_permissions_only_when_target_changes(tmp_path):
 def test_weekly_read_failure_and_partial_delivery_are_not_retried(tmp_path, monkeypatch):
     store = BotStore(tmp_path / STATE_FILENAME)
     store.initialize()
-    store.import_legacy("1001", "secret", "group", "target", [])
+    config = store.save_credentials("1001", "secret")
+    store.set_recipient(config, "group", "target")
     store.set_enabled(True)
     service = qq_bot.BotService(store, tmp_path / "missing.db")
     slot = dt.datetime.now(BEIJING)

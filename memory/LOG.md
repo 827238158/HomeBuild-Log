@@ -110,3 +110,7 @@
 - 2026-12-22：Ubuntu 经校验的 Git bundle 快进至 `13aa27869512`，以 DaoCloud、npmmirror 和腾讯云 PyPI 构建并仅切换主应用。新 QQ Bot 自助接入仍待真实绑定与主动消息验收，因此未导入旧凭据、未开启新调度；独立 QQ 推送容器继续使用 `9be1aa026d8b`，避免中断或双重发送。主应用 healthy，新 Bot 启用数 0；SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 健康接口 200，HTTPS 证书校验通过，Mihomo inactive。本次无迁移，未创建恢复点。
 
 - 2026-12-22：Ubuntu 经校验的 Git bundle 快进至 `e63d179b13a0`，用 DaoCloud、npmmirror、腾讯云 PyPI 构建并仅更新主应用。QQ 指令代码已上线，旧配置启动时补列。绑定私聊或绑定群内 @Bot 可通过 `/待办` 查询全部未完成周待办，扩展入口见 `backend/app/qq_bot_commands.py` 和 `docs/qq-bot.md`。QQ 相关 16 项模拟回归、Ruff、前端类型检查和生产构建通过。新指令和新推送开关均保持关闭；独立推送仍运行旧镜像 `9be1aa026d8b`。主应用 healthy，SQLite 完整性 ok、revision 0025，内网 HTTP/HTTPS 健康接口 200，HTTPS 证书校验通过，Mihomo inactive。本次无迁移，未创建恢复点；真实 QQ 指令待验收。
+
+- 2026-12-23：Ubuntu 经两端校验的 Git bundle 快进至 GitHub `fd78578cbf5a`，以 DaoCloud 基础镜像、npmmirror、腾讯云 PyPI 构建并仅切换主应用 `homebuild-log:fd78578cbf5a`。新容器 healthy，SQLite 完整性 ok、revision `0025_weekly_todo_completed_at`，局域网 HTTP/HTTPS 健康接口均返回 200，HTTPS 证书校验通过。旧 QQ 推送继续运行 `9be1aa026d8b`，新 Bot 推送和指令均未启用；Caddy 保持运行。未启用 Mihomo、未创建恢复点，临时传输包及构建日志已清理。本次无新迁移；真实设备功能和 QQ 指令仍待验收。
+
+- 2026-12-23：停用并删除 Ubuntu 独立 QQ 推送容器。旧记录含一次 21:00 历史档次，核对全部 4 条后通过主应用存储接口导入原群配置和记录，启用内置定时推送和指令。用户确认主动消息与群内 /待办 回复均实收。仓库移除独立入口、Compose 和迁移工具。

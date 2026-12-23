@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import datetime as dt
-import json
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -13,12 +11,12 @@ from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.qq_bot_client import PageError, post, send_messages
+from app.qq_bot_client import PageError
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 SEND_TIMES = (dt.time(9, 30), dt.time(19, 30))
 MAX_BYTES = 1900
-LOG = logging.getLogger("weekly-todo-push")
+LOG = logging.getLogger(__name__)
 
 
 def next_slot(now: dt.datetime) -> dt.datetime:
@@ -96,14 +94,6 @@ def render_pages(pending: list[str], completed: list[str] | None, now: dt.dateti
     ]
 
 
-def send(pages: list[str], config: dict) -> None:
-    send_messages(
-        pages, config["appId"], config["appSecret"], config.get("recipientKind", "private"),
-        config["recipient"], request=post,
-    )
-    LOG.info("QQ 已受理周待办，共 %d 页", len(pages))
-
-
 def claim_attempt(db: sqlite3.Connection, slot: dt.datetime) -> bool:
     # 先登记再发送，超时或重启时不重复提交结果未知的消息。
     cutoff = (slot - dt.timedelta(days=7)).isoformat()
@@ -114,13 +104,6 @@ def claim_attempt(db: sqlite3.Connection, slot: dt.datetime) -> bool:
     db.execute("DELETE FROM weekly_result")
     db.execute("INSERT INTO weekly_result VALUES (?, ?)", (slot.isoformat(), "已登记，结果待确认"))
     return True
-
-
-def claim_slot(state: Path, slot: dt.datetime) -> bool:
-    with closing(sqlite3.connect(state)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS attempts (slot TEXT PRIMARY KEY)")
-        db.execute("CREATE TABLE IF NOT EXISTS weekly_result (slot TEXT PRIMARY KEY, detail TEXT)")
-        return claim_attempt(db, slot)
 
 
 def deliver_weekly(
@@ -157,43 +140,3 @@ async def run_schedule(dispatch: Callable[[dt.datetime, dt.datetime], None]) -> 
             except (RuntimeError, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
                 LOG.error("本次推送失败：%s", type(exc).__name__)
         slot = next_slot(now)
-
-
-def run(database: Path, config_path: Path, state: Path) -> None:
-    counts = tuple(map(len, read_lists(database, dt.datetime.now(BEIJING))))
-    LOG.info("周待办只读查询通过，未解决 %d 项、本周已解决 %d 项", *counts)
-
-    def deliver(pages: list[str]) -> None:
-        send(pages, json.loads(config_path.read_text(encoding="utf-8")))
-
-    def dispatch(slot: dt.datetime, now: dt.datetime) -> None:
-        if claim_slot(state, slot):
-            deliver_weekly(database, state, slot, now, deliver)
-
-    asyncio.run(run_schedule(dispatch))
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=Path("/data/homebuild-log.sqlite3"))
-    parser.add_argument("--config", type=Path, default=Path("/run/homebuild-qq/credentials.json"))
-    parser.add_argument("--state", type=Path, default=Path("/state/sends.sqlite3"))
-    parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if args.check:
-        now = dt.datetime.now(BEIJING)
-        config = json.loads(args.config.read_text(encoding="utf-8"))
-        keys = ("appId", "appSecret", "recipient")
-        if not all(isinstance(config.get(key), str) and config[key] for key in keys):
-            raise SystemExit("QQ 配置缺少必要字段")
-        pending, completed = read_lists(args.db, now)
-        pages = render_pages(pending, completed, now)
-        print(f"数据与配置可读，未解决 {len(pending)}，本周已解决 {len(completed)}，"
-              f"共 {len(pages)} 页，下次 {next_slot(now).isoformat(timespec='minutes')}")
-        return
-    run(args.db, args.config, args.state)
-
-
-if __name__ == "__main__":
-    main()
