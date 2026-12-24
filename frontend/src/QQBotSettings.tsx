@@ -251,7 +251,7 @@ export function QQBotSettings() {
 
       <section aria-labelledby="qq-bot-weekly">
         <h3 id="qq-bot-weekly">周待办推送</h3>
-        <p className="qq-bot-muted">每天北京时间 09:30 和 19:30 发送未解决待办及本周已解决事项。</p>
+        <p className="qq-bot-muted">每天北京时间 09:30 和 19:30 发送本周未办及今日已办。</p>
         <label className="qq-bot-toggle">
           <input type="checkbox" role="switch" checked={settings.weekly_todo_enabled}
             disabled={busy !== null || !bound} onChange={event => {

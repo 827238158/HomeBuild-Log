@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import re
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -13,6 +15,9 @@ from app.qq_bot_client import QQ_API, access_headers
 
 GROUP_AND_C2C = 1 << 25
 GATEWAY_HOSTS = {"api.bot.qq.com", "api.sgroup.qq.com", "sandbox.api.sgroup.qq.com"}
+LOG = logging.getLogger("uvicorn.error.qq_bot_gateway")
+# 一次匹配吃掉 @ 前缀及其两侧空白，避免先 lstrip 再 sub 产生多份中间字符串。
+GROUP_MENTION_PREFIX = re.compile(r"^\s*<@!?[^<>\s]+>\s*")
 
 
 class QQConnect(connect):
@@ -22,21 +27,75 @@ class QQConnect(connect):
 
 
 def _message(packet: dict, kind: str) -> tuple[str, str] | None:
-    if kind not in {"private", "group"}:
+    """按会话类型筛选消息；全量群消息必须先确认真实 @ 了本机器人。"""
+    event_type = packet.get("t")
+    if kind == "group":
+        if event_type == "GROUP_MESSAGE_CREATE":
+            data = packet.get("d")
+            if packet.get("op") != 0 or not isinstance(data, dict):
+                return None
+            # 全量模式会推送群里每一条消息，非 @ 消息先在这里直接丢弃。
+            mentions = data.get("mentions")
+            if not mentions or not isinstance(mentions, list):
+                return None
+            for mention in mentions:
+                if isinstance(mention, dict) and mention.get("is_you") is True:
+                    break
+            else:
+                return None
+            author = data.get("author")
+            if isinstance(author, dict) and author.get("bot") is True:
+                return None
+            content = data.get("content")
+            if not isinstance(content, str):
+                return None
+            matched = GROUP_MENTION_PREFIX.match(content)
+            # 一次去掉首尾空白和开头的一个 @ 标记，避免多次生成中间字符串。
+            content = content[matched.end():].rstrip() if matched else content.strip()
+            recipient = data.get("group_openid")
+            if (
+                isinstance(recipient, str)
+                and 0 < len(recipient) <= 256
+                and recipient.strip() == recipient
+            ):
+                return recipient, content
+            return None
+        if event_type != "GROUP_AT_MESSAGE_CREATE":
+            return None
+        data = packet.get("d")
+        if packet.get("op") != 0 or not isinstance(data, dict):
+            return None
+        content = data.get("content")
+        if not isinstance(content, str):
+            return None
+        recipient = data.get("group_openid")
+        if (
+            isinstance(recipient, str)
+            and 0 < len(recipient) <= 256
+            and recipient.strip() == recipient
+        ):
+            return recipient, content.strip()
         return None
-    expected = "GROUP_AT_MESSAGE_CREATE" if kind == "group" else "C2C_MESSAGE_CREATE"
-    data = packet.get("d")
-    if packet.get("op") != 0 or packet.get("t") != expected or not isinstance(data, dict):
+    if kind == "private":
+        if event_type != "C2C_MESSAGE_CREATE":
+            return None
+        data = packet.get("d")
+        if packet.get("op") != 0 or not isinstance(data, dict):
+            return None
+        content = data.get("content")
+        if not isinstance(content, str):
+            return None
+        author = data.get("author")
+        if not isinstance(author, dict):
+            return None
+        recipient = author.get("user_openid")
+        if (
+            isinstance(recipient, str)
+            and 0 < len(recipient) <= 256
+            and recipient.strip() == recipient
+        ):
+            return recipient, content.strip()
         return None
-    content = data.get("content")
-    if not isinstance(content, str):
-        return None
-    author = data.get("author")
-    recipient = data.get("group_openid") if kind == "group" else (
-        author.get("user_openid") if isinstance(author, dict) else None
-    )
-    if isinstance(recipient, str) and 0 < len(recipient) <= 256 and recipient.strip() == recipient:
-        return recipient, content.strip()
     return None
 
 
@@ -84,6 +143,7 @@ async def receive_target(
 async def listen_commands(
     app_id: str, app_secret: str, kind: str, recipient: str,
     on_message: Callable[[str, str], Awaitable[None]],
+    *, accepts_command: Callable[[str], bool],
 ) -> None:
     # 回复可能涉及多次网络请求，让网关继续处理心跳，限制积压的指令数。
     messages: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=32)
@@ -93,16 +153,22 @@ async def listen_commands(
         if message is None or message[0] != recipient:
             return
         msg_id = event["d"].get("id")
-        if isinstance(msg_id, str) and msg_id.strip() and message[1].startswith("/"):
-            if not messages.full():
-                messages.put_nowait((message[1], msg_id))
+        if (
+            not messages.full()
+            and isinstance(msg_id, str) and msg_id.strip()
+            and message[1].startswith("/") and accepts_command(message[1])
+        ):
+            messages.put_nowait((message[1], msg_id))
 
     async def process() -> None:
         while True:
             text, msg_id = await messages.get()
             await on_message(text, msg_id)
 
-    gateway = asyncio.create_task(_listen(app_id, app_secret, dispatch, None, None))
+    def ready() -> None:
+        LOG.info("QQ 指令网关已就绪，会话类型 %s", kind)
+
+    gateway = asyncio.create_task(_listen(app_id, app_secret, dispatch, None, ready))
     worker = asyncio.create_task(process())
     try:
         done, _ = await asyncio.wait((gateway, worker), return_when=asyncio.FIRST_COMPLETED)

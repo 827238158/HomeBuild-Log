@@ -28,12 +28,14 @@ from app.api.sources import router as sources_router
 from app.api.topics import router as topics_router
 from app.api.transcriptions import router as transcriptions_router
 from app.api.views import router as views_router
+from app.api.views import run_ledger_query
 from app.api.weekly_todos import router as weekly_todos_router
 from app.core.config import SecretsConfig
 from app.core.paths import PROJECT_ROOT, StoragePaths, ensure_storage_directories, get_storage_paths
-from app.db import create_database_engine
+from app.db import create_database_engine, create_session_factory
 from app.health import HealthChecker, RuntimeHealthChecker
 from app.qq_bot_store import STATE_FILENAME, BotStore
+from app.qq_ledger import ledger_reply
 
 # 无需认证即可访问的路径前缀
 _PUBLIC_PREFIXES = ("/api/v1/health", "/api/v1/auth", "/openapi.json", "/docs", "/redoc")
@@ -125,7 +127,17 @@ def create_app(
         app.state.ai_http_client = httpx.Client(trust_env=False)
         bot_store = BotStore(paths.config / STATE_FILENAME)
         bot_store.initialize()
-        bot = BotService(bot_store, paths.database_file)
+        session_factory = create_session_factory(engine)
+
+        def lookup_ledger(question: str):
+            return run_ledger_query(
+                session_factory, secrets_config.get_ai_config(), app.state.ai_http_client, question,
+            )
+
+        bot = BotService(
+            bot_store, paths.database_file,
+            ledger_reply=lambda question: ledger_reply(question, lookup_ledger),
+        )
         app.state.qq_bot = bot
         bot.commands.refresh()
         push_task = asyncio.create_task(bot.run_schedule())

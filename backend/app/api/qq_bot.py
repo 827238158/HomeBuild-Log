@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -83,10 +84,12 @@ class Binding:
 
 
 class BotService:
-    def __init__(self, store: BotStore, database: Path) -> None:
+    def __init__(
+        self, store: BotStore, database: Path, *, ledger_reply: Callable[[str], str] | None = None,
+    ) -> None:
         self.store = store
         self.database = database
-        self.commands = CommandListener(store, database)
+        self.commands = CommandListener(store, database, ledger_reply=ledger_reply)
         self.binding: Binding | None = None
         self.task: asyncio.Task | None = None
 

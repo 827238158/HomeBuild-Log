@@ -16,6 +16,18 @@
 .business-ledger-list__refund { flex: none; padding: 1px 6px; border-radius: 4px; color: var(--success); background: var(--success-soft); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .business-ledger-list small { display: block; margin-top: 5px; color: #667085; }
 .business-ledger-list__amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ledger-lookup { margin-block: 0 16px; padding-block: 12px 16px; border-bottom: 1px solid var(--border); }
+.ledger-lookup__form { --control-height: 44px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; max-width: 42rem; }
+.ledger-lookup__form button { min-width: 82px; }
+.ledger-lookup p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.ledger-lookup__result { margin-top: 12px; }
+.ledger-lookup__totals { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 24px; margin: 8px 0; }
+.ledger-lookup__totals dt { color: var(--ink-muted); }
+.ledger-lookup__totals dd { margin: 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ledger-lookup__net dd { font-size: 22px; }
+.ledger-lookup__details-title { margin: 12px 0 0; font-size: 14px; }
+.ledger-lookup .business-ledger-list__rows { height: auto; max-height: min(320px, 48vh); }
+.ledger-lookup .business-ledger-list__description :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .business-home > div { grid-template-columns: 1fr; gap: 8px; }
   .business-home button { min-height: 56px; padding: 12px 14px; }

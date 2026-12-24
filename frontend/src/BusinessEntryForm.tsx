@@ -1,5 +1,5 @@
 import { VoiceField } from './VoiceField'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createDirectRecord, listEntities, type NamedEntity } from './domainApi'
 import { ArchivePicker, subscribeArchiveCreated } from './ArchiveFields'
 import { addArchiveOption, RecordAssociations, requiredRecordContextError, useAssociationOptions } from './RecordAssociations'
@@ -10,10 +10,10 @@ import { completedStatusForLedgerKind } from './recordConfig'
 import { beijingToday } from './time'
 import './BusinessEntryForm.css'
 
-interface Props { kind: 'ledger' | 'issue'; onSaved: () => void; initialTopicId?: string; title?: string }
+interface Props { kind: 'ledger' | 'issue'; onSaved: () => void; initialTopicId?: string; title?: string; headerAction?: ReactNode }
 const emptyDraft = () => ({ title: '', date: beijingToday(), description: '', ledgerKind: 'payment', amount: '', paymentKind: '', vendor: '', severity: 'medium', plan: '', due_date: '' })
 
-export function BusinessEntryForm({ kind, onSaved, initialTopicId, title }: Props) {
+export function BusinessEntryForm({ kind, onSaved, initialTopicId, title, headerAction }: Props) {
   const [titleOverflow, setTitleOverflow] = useState('')
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [open, setOpen] = useState(!!initialTopicId)
@@ -89,7 +89,13 @@ export function BusinessEntryForm({ kind, onSaved, initialTopicId, title }: Prop
   }
 
   return <section className={`business-entry${title ? ' business-entry--page' : ''}`} aria-label={kind === 'ledger' ? '直接记账' : '直接登记事项'}>
-    <header className="business-page-header">{title && <h2>{title}</h2>}<button className="business-entry-toggle" type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(value => !value)}>{open ? '收起' : kind === 'ledger' ? '记一笔账' : '新增待办或问题'}</button></header>
+    <header className="business-page-header">
+      {title && <h2>{title}</h2>}
+      <div className="business-page-header__actions">
+        {headerAction}
+        <button className="business-entry-toggle" type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(value => !value)}>{open ? '收起' : kind === 'ledger' ? '记一笔账' : '新增待办或问题'}</button>
+      </div>
+    </header>
     {success && <p role="status">{success}</p>}
     {open && <form onSubmit={save}>
       <fieldset disabled={busy} className="business-entry-fields">

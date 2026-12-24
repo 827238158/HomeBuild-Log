@@ -19,6 +19,7 @@
 .business-entry--page { margin: 0; }
 .view-panel .business-page-header { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; min-width: 0; }
 .view-panel .business-page-header h2 { margin: 0; min-width: 0; }
+.business-page-header__actions { display: flex; flex: none; gap: 8px; white-space: nowrap; }
 .business-page-header .business-entry-toggle { flex-shrink: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--primary, #1769c2); border-radius: 8px; background: var(--primary, #1769c2); color: #fff; font: inherit; cursor: pointer; white-space: nowrap; }
 .business-page-header .business-entry-toggle:disabled { cursor: default; opacity: .6; }
 .business-entry--page .business-entry-fields { padding-top: 0; gap: 12px; }

@@ -50,7 +50,7 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
     monkeypatch.setattr(qq_bot, "send_messages", send)
     listening = []
 
-    async def listen(*args):
+    async def listen(*args, **kwargs):
         listening.append(args[3])
         await asyncio.Event().wait()
 
@@ -120,7 +120,9 @@ def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
         db.execute("INSERT INTO weekly_todos VALUES(1,'2026-01-01','量尺寸',0,NULL,1)")
     replies = []
 
-    async def listen(app_id, secret, kind, recipient, handle):
+    async def listen(app_id, secret, kind, recipient, handle, *, accepts_command):
+        assert not accepts_command("/待办详情")
+        assert accepts_command("/待办") and accepts_command("/扩展")
         await handle("/待办详情", "other")
         await handle("/待办", "one")
         await handle("/待办", "one")
@@ -143,7 +145,7 @@ def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
 
     asyncio.run(exercise())
     assert len(replies) == 2
-    assert "量尺寸" in replies[0][0][0] and "本周已解决" not in replies[0][0][0]
+    assert "量尺寸" in replies[0][0][0] and "今日已办" not in replies[0][0][0]
     assert replies[0][-3:] == ("private", "user", "one")
     assert replies[1][0] == ["扩展回复"]
     store.set_enabled(True)

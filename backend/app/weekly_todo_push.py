@@ -28,35 +28,43 @@ def next_slot(now: dt.datetime) -> dt.datetime:
     return dt.datetime.combine(local.date() + dt.timedelta(days=1), SEND_TIMES[0], BEIJING)
 
 
-def read_lists(database: Path, now: dt.datetime) -> tuple[list[str], list[str]]:
+def read_lists(
+    database: Path, now: dt.datetime, *, pending_only: bool = False,
+) -> tuple[list[str], list[str] | None]:
     today = now.astimezone(BEIJING).date()
     monday = today - dt.timedelta(days=today.weekday())
-    start = dt.datetime.combine(monday, dt.time(), BEIJING).astimezone(dt.UTC)
-    end = start + dt.timedelta(days=7)
-    limits = tuple(
-        value.astimezone(dt.UTC).replace(tzinfo=None).isoformat(sep=" ", timespec="microseconds")
-        for value in (start, end, now)
-    )
+    next_monday = monday + dt.timedelta(days=7)
+    pending_query = "SELECT date, text FROM weekly_todos WHERE done = 0"
+    pending_limits = ()
+    if not pending_only:
+        pending_query += " AND date >= ? AND date < ?"
+        pending_limits = (monday.isoformat(), next_monday.isoformat())
+    done_lines = None
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         pending = db.execute(
-            "SELECT date, text FROM weekly_todos WHERE done = 0 ORDER BY date, created_at, id"
+            pending_query + " ORDER BY date, created_at, id", pending_limits,
         ).fetchall()
-        completed = db.execute(
-            "SELECT completed_at, text FROM weekly_todos "
-            "WHERE done = 1 AND completed_at >= ? AND completed_at < ? AND completed_at <= ? "
-            "ORDER BY completed_at DESC, id",
-            limits,
-        ).fetchall()
+        if not pending_only:
+            midnight = dt.datetime.combine(today, dt.time(), BEIJING)
+            limits = tuple(
+                value.astimezone(dt.UTC).replace(tzinfo=None).isoformat(
+                    sep=" ", timespec="microseconds",
+                )
+                for value in (midnight, now)
+            )
+            completed = db.execute(
+                "SELECT text FROM weekly_todos "
+                "WHERE done = 1 AND completed_at >= ? AND completed_at <= ? "
+                "ORDER BY completed_at DESC, id",
+                limits,
+            ).fetchall()
+            done_lines = [f"• {' '.join(text.split())}" for (text,) in completed]
     open_lines = []
     for value, text in pending:
         planned = dt.date.fromisoformat(value)
         marker = "逾期 " if planned < today else "今天 " if planned == today else ""
         open_lines.append(f"• 【{marker}{planned:%m-%d}】{' '.join(text.split())}")
-    done_lines = []
-    for value, text in completed:
-        finished = dt.datetime.fromisoformat(value).replace(tzinfo=dt.UTC).astimezone(BEIJING)
-        done_lines.append(f"• ✓ {finished:%m-%d}　{' '.join(text.split())}")
     return open_lines, done_lines
 
 
@@ -71,9 +79,9 @@ def render_pages(pending: list[str], completed: list[str] | None, now: dt.dateti
     page_budget = MAX_BYTES - len(header.encode()) - 40
     pages: list[str] = []
     current = ""
-    sections = [("未解决待办", pending)]
+    sections = [("未解决待办" if completed is None else "本周未办", pending)]
     if completed is not None:
-        sections.append(("本周已解决", completed))
+        sections.append(("今日已办", completed))
     for label, lines in sections:
         heading = f"【{label} · {len(lines)} 项】"
         for index, line in enumerate(lines or ["无"]):

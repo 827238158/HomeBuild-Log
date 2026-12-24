@@ -114,3 +114,19 @@
 - 2026-12-23：Ubuntu 经两端校验的 Git bundle 快进至 GitHub `fd78578cbf5a`，以 DaoCloud 基础镜像、npmmirror、腾讯云 PyPI 构建并仅切换主应用 `homebuild-log:fd78578cbf5a`。新容器 healthy，SQLite 完整性 ok、revision `0025_weekly_todo_completed_at`，局域网 HTTP/HTTPS 健康接口均返回 200，HTTPS 证书校验通过。旧 QQ 推送继续运行 `9be1aa026d8b`，新 Bot 推送和指令均未启用；Caddy 保持运行。未启用 Mihomo、未创建恢复点，临时传输包及构建日志已清理。本次无新迁移；真实设备功能和 QQ 指令仍待验收。
 
 - 2026-12-23：停用并删除 Ubuntu 独立 QQ 推送容器。旧记录含一次 21:00 历史档次，核对全部 4 条后通过主应用存储接口导入原群配置和记录，启用内置定时推送和指令。用户确认主动消息与群内 /待办 回复均实收。仓库移除独立入口、Compose 和迁移工具。
+
+- 2026-12-23：核对内置 QQ Bot 凭据、群目标及四条发送记录与旧服务一致后，删除 Ubuntu 旧凭据、绑定测试文件、独立 Compose 和环境文件、旧状态卷及 6 个 QQ 测试镜像。主应用未重启，推送和指令仍开启，数据库完整性和 HTTPS 健康检查通过。
+
+- 2026-12-24：Ubuntu 从基线 `1f90ca08c2da` 和小主确认的待办补丁隔离构建 `homebuild-log:qq-todos-e3ff5f34dad2`，仅切换主应用，无迁移。停写归档 `deploy/.deployment-backups/local-data-pre-qq-todos-e3ff5f34dad2-20261224T010343Z.tar.gz` 通过 SHA-256 和顶层目录校验，`.last-upgrade` 配对上一版镜像。健康、HTTPS、SQLite 完整性和外键通过后恢复原群的定时推送，未发测试消息。
+
+- 2026-12-24：Ubuntu 切换账本查询版 `homebuild-log:ledger-b74b598e8288`，保留原群待办和指令。停写归档 `deploy/.deployment-backups/local-data-pre-ledger-b74b598e8288-20261224T011842Z.tar.gz` 通过 SHA-256 和顶层目录校验，`.last-upgrade` 配对 `homebuild-log:qq-todos-e3ff5f34dad2`。无迁移，180 条正式记录、85 条账目、13 条周待办切换前后数量一致，健康、HTTPS、SQLite 完整性和外键通过。三种账本范围实调 MiMo 后用正式数据只读生成回复预览，未试发 QQ。
+
+- 2026-12-24：09:30 原群定时待办获 QQ 受理后，Ubuntu 从原账本镜像增量切换至 `homebuild-log:qq-ledger-e9a16775fd7f`，启用绑定群 `/查账 <问题>`，回复首行显示净支出。停写归档 `deploy/.deployment-backups/local-data-pre-qq-ledger-e9a16775fd7f-20261224T013020Z.tar.gz` 通过 SHA-256 和顶层目录校验，`.last-upgrade` 配对 `homebuild-log:ledger-b74b598e8288`。未迁移，健康、HTTPS、SQLite 完整性和外键通过。原群查账在正式容器用模拟发送验证，未手动发送 QQ 测试消息。下一档定时待办为北京时间 19:30。
+
+- 2026-12-24：Ubuntu 增量切换 `homebuild-log:qq-ledger-total-5a932e76acaf`。只发 `/查账` 直接读总账，带问题保持原查询入口。停写归档 `deploy/.deployment-backups/local-data-pre-qq-ledger-total-5a932e76acaf-20261224T014911Z.tar.gz` 通过校验，`.last-upgrade` 配对上一版 `homebuild-log:qq-ledger-e9a16775fd7f`。无迁移，健康、HTTPS、SQLite 完整性和外键通过。用只读正式账本及模拟 QQ 验证两个入口，原群待办下一档仍为北京时间 19:30。
+
+- 2026-12-24：排查原群 QQ 指令无回复。正式容器 healthy、指令开关开启、网关显示已就绪；真机事件为全量群消息 `GROUP_MESSAGE_CREATE`，旧网关只接受 `GROUP_AT_MESSAGE_CREATE`，导致所有 @ 指令被静默忽略。`backend/app/qq_bot_gateway.py` 兼容全量事件：要求 `mentions[].is_you` 为真、忽略机器人作者、去除 `<@member_openid>` 前缀后复用原指令分支。最终镜像 `homebuild-log:qq-group-events-ecbebd88add6`，临时内容诊断日志已移除。小主在原群用真实 @ 验证 `/待办`、`/查账` 均收到回复，日志确认入站与 QQ 回复受理；23 项 QQ 相关模拟回归通过。手输 `@昵称` 的非真 @ 消息按设计忽略。
+
+- 2026-12-24：QQ 网关门控合并优化并上线 `homebuild-log:qq-gateway-opt-f4c55ddcef1c`（healthy，revision 0025 不变）。`qq_bot_gateway._message` 先按事件类型分流，全量事件用 for 循环检查 `mentions[].is_you`，用一次 `re.match` 替代先 `lstrip` 再 `sub`，避免多份中间字符串。7 组交替对照：门控 1.09～1.99 倍（全量非 @ 371.5→224.0 ns，全量真 @ 待办 1743.9→1384.8 ns，几何平均 1.40 倍）；计入 `json.loads` 后整段约 1.02～1.09 倍。结果保留内存 128.9 B/次不变，全量真 @ 单次瞬态峰值 1382→1214 B（约 -12%）。**10 倍目标未达成**：门控本身是亚微秒级，且全量路径中 JSON 解码约占 77～95%，纯 Python 门控优化无法带来整段 10 倍提升。37 项相关测试、Ruff、126 万组优化前后等价输入对照通过；上线后未再次实发 QQ。
+
+- 2026-12-24：上线查账扩展镜像 `homebuild-log:qq-ledger-scope-ea97fd8a9f7b`。从本地工作树打包 363 个源码文件为构建快照，在 Ubuntu 隔离目录构建；镜像内导入确认新条件字段与六类提示均存在。按小主确认不创建数据备份，更新 `.env` 后重建 app 容器并用现有 Caddy；旧镜像 `homebuild-log:qq-gateway-opt-f4c55ddcef1c` 删除，临时构建目录与传输包清理。切换前后 records 182、weekly_todos 13，revision 0025，SQLite 完整性 `ok`、外键异常 0；HTTP 200，HTTPS 经 Caddy 本地根证书校验 200（系统默认信任库未装该根证书，curl 严格校验失败），QQ 网关日志为已就绪。线上真实 MiMo 只读解析「所有账单中低于20元的账单有哪些？」得到 `amount_max_minor=1999`、命中 12 笔，回复含「金额 ≤ ¥19.99」且首行净支出；对比问题返回新的 `unsupported_comparison` 提示。未代发 QQ，原群实收待小主验证。

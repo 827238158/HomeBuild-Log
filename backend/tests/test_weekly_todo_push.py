@@ -18,7 +18,7 @@ def test_beijing_slots_wrap_to_next_day():
     assert push.next_slot(night) == morning + dt.timedelta(days=1)
 
 
-def test_completed_list_uses_beijing_monday_and_only_current_state(tmp_path):
+def test_push_uses_beijing_plan_week_and_completion_day(tmp_path):
     database = tmp_path / "weekly.sqlite3"
     with closing(sqlite3.connect(database)) as db, db:
         db.execute(
@@ -28,18 +28,24 @@ def test_completed_list_uses_beijing_monday_and_only_current_state(tmp_path):
         db.executemany(
             "INSERT INTO weekly_todos VALUES (?, ?, ?, ?, '', ?)",
             [
-                ("one", "2026-12-20", "约师傅\n上门", 0, None),
-                ("two", "2026-12-21", "问送货", 0, None),
-                ("three", "2026-12-19", "验收", 1, "2026-12-20 16:00:00.000000"),
-                ("four", "2026-12-21", "前一周完成", 1, "2026-12-20 15:59:59.999999"),
-                ("five", "2026-12-21", "历史完成时间未知", 1, None),
-                ("six", "2026-12-21", "完成时间在未来", 1, "2026-12-22 16:00:00.000000"),
+                ("prior_week", "2026-12-20", "上周未办", 0, None),
+                ("monday", "2026-12-21", "约师傅\n上门", 0, None),
+                ("today", "2026-12-24", "问送货", 0, None),
+                ("sunday", "2026-12-27", "清点材料", 0, None),
+                ("next_week", "2026-12-28", "下周待办", 0, None),
+                ("midnight", "2026-12-19", "验收", 1, "2026-12-23 16:00:00.000000"),
+                ("latest", "2026-12-29", "核对\n数量", 1, "2026-12-24 04:50:00.000000"),
+                ("yesterday", "2026-12-24", "昨天完成", 1, "2026-12-23 15:59:59.999999"),
+                ("unknown", "2026-12-24", "历史完成时间未知", 1, None),
+                ("future", "2026-12-24", "完成时间在未来", 1, "2026-12-24 04:50:00.000001"),
             ],
         )
-    now = dt.datetime(2026, 12, 21, 12, 50, tzinfo=push.BEIJING)
+    now = dt.datetime(2026, 12, 24, 4, 50, tzinfo=dt.UTC)
     pending, completed = push.read_lists(database, now)
-    assert pending == ["• 【逾期 12-20】约师傅 上门", "• 【今天 12-21】问送货"]
-    assert completed == ["• ✓ 12-21　验收"]
+    assert pending == [
+        "• 【逾期 12-21】约师傅 上门", "• 【今天 12-24】问送货", "• 【12-27】清点材料",
+    ]
+    assert completed == ["• 核对 数量", "• 验收"]
 
 
 def test_pages_are_bounded_and_preserve_each_item():
@@ -48,7 +54,7 @@ def test_pages_are_bounded_and_preserve_each_item():
     assert len(pages) > 1
     assert all(len(page.encode()) <= push.MAX_BYTES for page in pages)
     assert sum(line.startswith("• ") for page in pages for line in page.splitlines()) == 11
-    assert "未解决待办" in pages[0] and "本周已解决" in pages[-1]
+    assert "本周未办" in pages[0] and "今日已办" in pages[-1]
 
 
 def test_heading_displays_beijing_week_range_across_new_year():

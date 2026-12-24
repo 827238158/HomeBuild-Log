@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from './domainApi'
 import { CoreViews } from './CoreViews'
-import type { ProjectionRecord } from './domainApi'
+import type { LedgerQueryResponse, ProjectionRecord } from './domainApi'
 
 vi.mock('./WeeklyTodos', () => ({ default: () => <p>本周清单</p> }))
 
@@ -16,6 +16,7 @@ vi.mock('./domainApi', () => ({
   getAiAnalyticsRuns: vi.fn(),
   getTimeline: vi.fn(),
   getLedgerSummary: vi.fn(),
+  queryLedger: vi.fn(),
   getIssueBoard: vi.fn(),
   getSpaceArchive: vi.fn(),
   searchRecords: vi.fn(),
@@ -770,6 +771,148 @@ describe('CoreViews', () => {
     const help = screen.getByText('净支出怎么算？')
     fireEvent.click(help)
     expect(help.parentElement?.hasAttribute('open')).toBe(true)
+  })
+
+  it('查账按识别范围展示账本金额，并能打开对应流水', async () => {
+    const payment: ProjectionRecord = {
+      ...record, id: 'lookup-payment', record_type: 'ledger', title: '购买厨房灯带', ledger_kind: 'payment',
+      status: 'paid', direction: 'expense', amount_minor: 78400, vendor: { id: 'vendor-lights', name: '灯具店' },
+    }
+    vi.mocked(api.getRecord).mockResolvedValueOnce(payment)
+    vi.mocked(api.queryLedger).mockReset().mockResolvedValueOnce({
+      metric: 'expense', sort: 'date_desc', limit: null, matched_count: 1, scope: {
+        date_from: '2026-06-01', date_to: '2026-06-30', vendor_name: '灯具店',
+        space_name: '厨房', stage_name: '安装', keyword: '灯带',
+        amount_min_minor: null, amount_max_minor: null,
+      }, totals: { expense_minor: 78400, refund_minor: 6400, income_minor: 1000, net_expense_minor: 71000 },
+      ledger_entries: [payment],
+    })
+
+    render(<CoreViews><p>录入</p></CoreViews>)
+    fireEvent.click(screen.getByRole('button', { name: '账本' }))
+    expect(screen.queryByRole('textbox', { name: '账本问题' })).toBeNull()
+    expect(api.queryLedger).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '查账' }))
+    const input = screen.getByRole('textbox', { name: '账本问题' }) as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: ' 上个月灯具店厨房装灯带付了多少钱？ ' } })
+    fireEvent.click(screen.getByRole('button', { name: '查询' }))
+    expect(api.queryLedger).toHaveBeenCalledWith('上个月灯具店厨房装灯带付了多少钱？', expect.any(AbortSignal))
+
+    const panel = within(screen.getByRole('region', { name: '查账' }))
+    expect(await panel.findByText(/2026年6月1日至2026年6月30日 · 交易对象 灯具店 · 空间 厨房 · 装修阶段 安装 · 标题含 灯带/)).toBeTruthy()
+    expect(panel.getAllByRole('term').map(term => term.textContent)).toEqual(['净支出', '付款总额'])
+    expect(panel.getAllByRole('definition').map(definition => definition.textContent)).toEqual(['¥710.00', '¥784.00'])
+    const details = within(panel.getByRole('region', { name: '付款流水' }))
+    expect(details.getByText(/付款给 灯具店/)).toBeTruthy()
+
+    fireEvent.click(details.getByRole('button', { name: /购买厨房灯带/ }))
+    expect(await screen.findByRole('dialog', { name: '记录详情' })).toBeTruthy()
+    expect(api.getRecord).toHaveBeenLastCalledWith('lookup-payment')
+  })
+
+  it('查账展示金额范围、排序和前N笔提示', async () => {
+    const payment: ProjectionRecord = {
+      ...record, id: 'lookup-small-payment', record_type: 'ledger', title: '购买一颗螺丝',
+      ledger_kind: 'payment', status: 'paid', direction: 'expense', amount_minor: 1999,
+    }
+    vi.mocked(api.queryLedger).mockReset().mockResolvedValueOnce({
+      metric: 'all', sort: 'amount_desc', limit: 2, matched_count: 5,
+      scope: {
+        date_from: null, date_to: null, vendor_name: null, space_name: null,
+        stage_name: null, keyword: null, amount_min_minor: null, amount_max_minor: 1999,
+      },
+      totals: { expense_minor: 1999, refund_minor: 0, income_minor: 0, net_expense_minor: 1999 },
+      ledger_entries: [payment],
+    })
+
+    render(<CoreViews><p>录入</p></CoreViews>)
+    fireEvent.click(screen.getByRole('button', { name: '账本' }))
+    fireEvent.click(screen.getByRole('button', { name: '查账' }))
+    const panel = within(screen.getByRole('region', { name: '查账' }))
+    fireEvent.change(panel.getByRole('textbox', { name: '账本问题' }), {
+      target: { value: '所有账单中低于20元的账单有哪些' },
+    })
+    fireEvent.click(panel.getByRole('button', { name: '查询' }))
+
+    expect(await panel.findByText('查询范围 · 金额 ≤ ¥19.99')).toBeTruthy()
+    expect(panel.getByText('结果顺序 · 金额从高到低 · 取前 2 笔')).toBeTruthy()
+    expect(panel.getByRole('heading', { name: '流水明细 · 显示前 1 笔，共 5 笔' })).toBeTruthy()
+  })
+
+  it.each([
+    ['2026年6月18日账目', '2026-06-18', '2026-06-18', '2026年6月18日'],
+    ['总账', null, null, '全部装修账目'],
+  ])('查账用净支出和流水构成说明%s', async (question, from, to, scope) => {
+    const refund: ProjectionRecord = {
+      ...record, id: 'lookup-refund', record_type: 'ledger', title: '退还橱柜定金', ledger_kind: 'refund',
+      status: 'posted', direction: 'refund', occurred_date: '2026-06-18', amount_minor: 12000,
+      vendor: { id: 'vendor-cabinets', name: '橱柜店' },
+    }
+    vi.mocked(api.queryLedger).mockReset().mockResolvedValueOnce({
+      metric: 'all', sort: 'date_desc', limit: null, matched_count: 1, scope: {
+        date_from: from, date_to: to, vendor_name: null, space_name: null,
+        stage_name: null, keyword: null, amount_min_minor: null, amount_max_minor: null,
+      },
+      totals: { expense_minor: 0, refund_minor: 12000, income_minor: 0, net_expense_minor: -12000 },
+      ledger_entries: [refund],
+    })
+
+    render(<CoreViews><p>录入</p></CoreViews>)
+    fireEvent.click(screen.getByRole('button', { name: '账本' }))
+    fireEvent.click(screen.getByRole('button', { name: '查账' }))
+    const panel = within(screen.getByRole('region', { name: '查账' }))
+    fireEvent.change(panel.getByRole('textbox', { name: '账本问题' }), { target: { value: question } })
+    fireEvent.click(panel.getByRole('button', { name: '查询' }))
+
+    expect(await panel.findByText(`查询范围 · ${scope}`)).toBeTruthy()
+    expect(panel.getAllByRole('term').map(term => term.textContent)).toEqual(['净支出', '付款总额', '退款总额', '收入总额'])
+    expect(panel.getAllByRole('definition')[0].textContent).toBe('-¥120.00')
+    const details = within(panel.getByRole('region', { name: '流水明细' }))
+    expect(details.getByRole('button', { name: /退款.*退还橱柜定金/ })).toBeTruthy()
+    expect(details.getByText(/交易对象 橱柜店/)).toBeTruthy()
+  })
+
+  it('查账忽略迟到的旧问题结果，失败时保留问题，刷新账本后清除旧金额', async () => {
+    let finishFirst!: (result: LedgerQueryResponse) => void
+    const empty: LedgerQueryResponse = {
+      metric: 'all', sort: 'date_desc', limit: null, matched_count: 0, scope: {
+        date_from: null, date_to: null, vendor_name: null, space_name: null,
+        stage_name: null, keyword: null, amount_min_minor: null, amount_max_minor: null,
+      },
+      totals: { expense_minor: 0, refund_minor: 0, income_minor: 0, net_expense_minor: 0 }, ledger_entries: [],
+    }
+    vi.mocked(api.queryLedger).mockReset()
+      .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+      .mockRejectedValueOnce(new Error('找不到这家交易对象，请确认名称。'))
+      .mockResolvedValueOnce(empty)
+
+    render(<CoreViews><p>录入</p></CoreViews>)
+    const ledger = screen.getByRole('button', { name: '账本' })
+    fireEvent.click(ledger)
+    fireEvent.click(screen.getByRole('button', { name: '查账' }))
+    const panel = within(screen.getByRole('region', { name: '查账' }))
+    const input = panel.getByRole('textbox', { name: '账本问题' }) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '一共收了多少？' } })
+    fireEvent.click(panel.getByRole('button', { name: '查询' }))
+    const [, firstSignal] = vi.mocked(api.queryLedger).mock.calls[0]
+    expect(panel.getByRole('status').textContent).toBe('正在查询账本。')
+
+    fireEvent.change(input, { target: { value: '查账本流水' } })
+    expect(firstSignal.aborted).toBe(true)
+    fireEvent.click(panel.getByRole('button', { name: '查询' }))
+    expect((await panel.findByRole('alert')).textContent).toBe('找不到这家交易对象，请确认名称。')
+    expect(input.value).toBe('查账本流水')
+    await act(async () => finishFirst(empty))
+    expect(panel.queryByText('付款总额')).toBeNull()
+
+    fireEvent.click(panel.getByRole('button', { name: '查询' }))
+    expect(await panel.findByText('此范围内没有匹配的流水。')).toBeTruthy()
+    expect(panel.getByText('查询范围 · 全部装修账目')).toBeTruthy()
+    expect(panel.getByText('净支出')).toBeTruthy()
+    fireEvent.click(ledger)
+    expect(panel.queryByText('净支出')).toBeNull()
+    expect(input.value).toBe('查账本流水')
   })
 
   it('账本同时展示可操作明细与服务端每月净支出趋势', async () => {

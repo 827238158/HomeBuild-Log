@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -16,15 +18,28 @@ from app.analytics import (
     money_trend,
 )
 from app.api.dependencies import User, open_session
+from app.api.domain import _archive_text
+from app.core.config import AIConfig
+from app.db import create_session_factory
 from app.domain_models import (
     DEFAULT_PROJECT_ID,
     Material,
     Pitfall,
+    ProjectStage,
     Record,
     RecordRelation,
     ResearchEntry,
     Space,
     Vendor,
+)
+from app.ledger_query import (
+    QUESTION_MAX_LENGTH,
+    LedgerQueryDraft,
+    LedgerQueryScope,
+    LedgerQuestion,
+    LedgerSort,
+    clarify_message,
+    interpret_ledger_question,
 )
 from app.ledger_rules import is_effective_ledger
 from app.models import SourceEntry
@@ -193,6 +208,167 @@ def timeline(
         db.close()
 
 
+def _ledger_entries(
+    db: Session,
+    *,
+    vendor_id: str | None = None,
+    space_id: str | None = None,
+    stage_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    keyword: str | None = None,
+    amount_min_minor: int | None = None,
+    amount_max_minor: int | None = None,
+    sort: LedgerSort = "date_desc",
+) -> list[dict[str, Any]]:
+    records = list_project_records(db, record_type="ledger")
+    keyword_key = _archive_text(keyword)
+    selected = [
+        entry
+        for entry in serialize_records(db, records).values()
+        if record_matches(
+            entry,
+            space_id=space_id,
+            stage_id=stage_id,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        and (not vendor_id or entry.get("vendor_id") == vendor_id)
+        and (not keyword_key or keyword_key in _archive_text(entry["title"]))
+        and (
+            amount_min_minor is None
+            or int(entry.get("amount_minor") or 0) >= amount_min_minor
+        )
+        and (
+            amount_max_minor is None
+            or int(entry.get("amount_minor") or 0) <= amount_max_minor
+        )
+    ]
+    # 缺失发生日期的记录始终排在日期排序之后，金额排序以日期倒序作为并列次序。
+    if sort == "date_asc":
+        return sorted(
+            selected,
+            key=lambda record: (
+                not record.get("occurred_date"),
+                record.get("occurred_date") or "",
+                record.get("created_at") or "",
+                record["id"],
+            ),
+        )
+    by_date_desc = sorted(
+        selected,
+        key=lambda record: (
+            record.get("occurred_date") or "",
+            record.get("created_at") or "",
+            record["id"],
+        ),
+        reverse=True,
+    )
+    if sort == "date_desc":
+        return by_date_desc
+    return sorted(
+        by_date_desc,
+        key=lambda record: int(record.get("amount_minor") or 0),
+        reverse=sort == "amount_desc",
+    )
+
+
+def _ledger_scope_filters(db: Session, question: str, scope: LedgerQueryScope) -> dict[str, str]:
+    filters = {}
+    question_key = _archive_text(question)
+    if any(
+        value and _archive_text(value) not in question_key
+        for value in (scope.vendor_name, scope.space_name, scope.stage_name, scope.keyword)
+    ):
+        raise HTTPException(422, "有查询条件无法从原问题确认，请用档案名称或账目标题再问一次。")
+    for field, model, key, label in (
+        ("vendor_name", Vendor, "vendor_id", "商家"),
+        ("space_name", Space, "space_id", "空间"),
+        ("stage_name", ProjectStage, "stage_id", "装修阶段"),
+    ):
+        name = getattr(scope, field)
+        if name is None:
+            continue
+        name_key = _archive_text(name)
+        entities = db.execute(select(model.id, model.name).where(
+            model.project_id == DEFAULT_PROJECT_ID
+        )).all()
+        matches = [entity for entity in entities if _archive_text(entity.name) == name_key]
+        if not matches:
+            raise HTTPException(422, f"找不到对应的{label}，请用档案中的完整名称重试。")
+        if len(matches) > 1:
+            raise HTTPException(422, f"有同名{label}，请改用日期或账目标题指定查询范围。")
+        filters[key] = matches[0].id
+        setattr(scope, field, matches[0].name)
+    return filters
+
+
+def run_ledger_query(
+    session_factory: Callable[[], Session],
+    ai_config: AIConfig,
+    http_client: httpx.Client,
+    question: str,
+    *,
+    today: date | None = None,
+) -> dict[str, Any]:
+    question = question.strip()
+    if len(question) > QUESTION_MAX_LENGTH:
+        raise HTTPException(422, f"查账问题最多 {QUESTION_MAX_LENGTH} 字。")
+    # QQ 空指令直接查询全部账目，不需要模型推断范围。
+    draft = (
+        interpret_ledger_question(ai_config, http_client, question, today=today)
+        if question else LedgerQueryDraft(metric="all", scope=LedgerQueryScope())
+    )
+    scope = draft.scope
+    if draft.metric == "clarify":
+        raise HTTPException(422, clarify_message(draft.clarify_reason))
+    if scope.date_from and scope.date_to and scope.date_from > scope.date_to:
+        raise HTTPException(422, "查账的开始日期晚于结束日期，请核对后重试。")
+    if (
+        scope.amount_min_minor is not None
+        and scope.amount_max_minor is not None
+        and scope.amount_min_minor > scope.amount_max_minor
+    ):
+        raise HTTPException(422, "查账的金额下限高于上限，请核对后重试。")
+
+    with session_factory() as db:
+        filters = _ledger_scope_filters(db, question, scope)
+        entries = _ledger_entries(
+            db,
+            date_from=scope.date_from,
+            date_to=scope.date_to,
+            keyword=scope.keyword,
+            amount_min_minor=scope.amount_min_minor,
+            amount_max_minor=scope.amount_max_minor,
+            sort=draft.sort,
+            **filters,
+        )
+        totals, effective = _ledger_totals(entries)
+    if draft.metric in {"expense", "refund", "income"}:
+        effective = [entry for entry in effective if entry["direction"] == draft.metric]
+    matched_count = len(effective)
+    if draft.limit is not None:
+        effective = effective[:draft.limit]
+    return {
+        "metric": draft.metric,
+        "scope": scope,
+        "sort": draft.sort,
+        "limit": draft.limit,
+        "matched_count": matched_count,
+        "totals": totals,
+        "ledger_entries": effective,
+    }
+
+
+@router.post("/ledger/query")
+def ledger_query(request: Request, body: LedgerQuestion, user: User) -> dict[str, Any]:
+    state = request.app.state
+    return run_ledger_query(
+        create_session_factory(state.engine), state.secrets.get_ai_config(),
+        state.ai_http_client, body.question,
+    )
+
+
 @router.get("/ledger/summary")
 def ledger_summary(
     request: Request,
@@ -205,32 +381,9 @@ def ledger_summary(
 ) -> dict[str, Any]:
     db = open_session(request)
     try:
-        records = list_project_records(db)
-        serialized = serialize_records(db, records)
-        selected = [
-            serialized[record.id]
-            for record in records
-            if record.record_type == "ledger"
-            and record_matches(
-                serialized[record.id],
-                space_id=space_id,
-                stage_id=stage_id,
-                date_from=date_from,
-                date_to=date_to,
-            )
-            and (
-                not vendor_id
-                or serialized[record.id].get("vendor_id") == vendor_id
-            )
-        ]
-        # 明细按实际发生日期排序，不能用录入时间代替缺失的发生日期。
-        selected.sort(
-            key=lambda record: (
-                record.get("occurred_date") or "",
-                record.get("created_at") or "",
-                record["id"],
-            ),
-            reverse=True,
+        selected = _ledger_entries(
+            db, vendor_id=vendor_id, space_id=space_id, stage_id=stage_id,
+            date_from=date_from, date_to=date_to,
         )
         totals, effective_ledgers = _ledger_totals(selected)
 

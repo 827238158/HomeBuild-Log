@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom'
 import { ArchivesView } from './ArchivesView'
 import { BusinessEntryForm } from './BusinessEntryForm'
+import { LedgerLookup } from './LedgerLookup'
+import { LedgerRows, ledgerRecordSummary } from './LedgerRows'
 import './business-workspace.css'
 import { Select } from './Select'
 import { FilterDisclosure } from './FilterDisclosure'
@@ -324,13 +326,6 @@ function useCompactLedgerInteraction() {
   return compact
 }
 
-function ledgerRecordSummary(record: ProjectionRecord) {
-  const direction = record.direction === 'expense' ? '支出'
-    : record.direction === 'refund' ? '退款'
-      : record.direction === 'income' ? '收入' : '流水'
-  return `${direction} ${formatMoney(record.amount_minor ?? 0)}`
-}
-
 function isEffectiveLedger(record: ProjectionRecord) {
   return (record.ledger_kind === 'payment' && record.direction === 'expense' && record.status === 'paid')
     || (record.ledger_kind === 'refund' && record.direction === 'refund' && record.status === 'posted')
@@ -402,6 +397,7 @@ function LedgerDetailPanel({
 
 function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { onOpen: (id: string) => void; detailOpen: boolean; refreshRevision: number; initialTopicId?: string }) {
   const [data, setData] = useState<LedgerResponse | null>(null)
+  const [lookupOpen, setLookupOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
@@ -496,7 +492,11 @@ function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { o
     if (group) openGroup(group)
   }
 
-  return <section className="view-panel ledger-view"><BusinessEntryForm title="装修账本" kind="ledger" initialTopicId={initialTopicId} onSaved={() => setReload(value => value + 1)} />
+  return <section className="view-panel ledger-view">
+    <BusinessEntryForm title="装修账本" kind="ledger" initialTopicId={initialTopicId} onSaved={() => setReload(value => value + 1)}
+      headerAction={<button className="secondary-button" type="button" aria-controls="ledger-lookup"
+        aria-expanded={lookupOpen} onClick={() => setLookupOpen(value => !value)}>{lookupOpen ? '收起查账' : '查账'}</button>} />
+    <LedgerLookup open={lookupOpen} revision={`${refreshRevision}:${reload}`} onOpenRecord={onOpen} />
     <LoadState loading={loading} error={error} empty={data ? data.ledger_entries.length === 0 : false} onRetry={() => setReload(value => value + 1)} />
     {data && <><div className="summary-grid summary-grid--money">{[
       ['card:expense', 'summary-card--info'],
@@ -507,22 +507,7 @@ function LedgerView({ onOpen, detailOpen, refreshRevision, initialTopicId }: { o
     {data && data.ledger_entries.length > 0 && <div className="chart-grid ledger-dashboard">
       <section className="chart-card business-ledger-list" aria-labelledby="ledger-list-title">
         <header className="chart-card__header"><h3 id="ledger-list-title">账目明细</h3></header>
-        <div className="business-ledger-list__rows" tabIndex={0} role="region" aria-label="账目明细列表">
-          {data.ledger_entries.map(record => {
-            const refund = record.direction === 'refund' || record.ledger_kind === 'refund'
-            const title = refund ? record.title.replace(/\s*(?:（退款）|\(退款\))\s*$/u, '') || record.title : record.title
-            return <button type="button" key={record.id} onClick={() => onOpen(record.id)}>
-              <span className="business-ledger-list__description">
-                <span className="business-ledger-list__heading">
-                  {refund && <span className="business-ledger-list__refund">退款</span>}
-                  <strong title={title}>{title}</strong>
-                </span>
-                <small>{record.occurred_date || '日期待补充'} · {record.vendor?.name || '未填写收付款对象'}</small>
-              </span>
-              <span className="business-ledger-list__amount">{refund ? formatMoney(record.amount_minor ?? 0) : ledgerRecordSummary(record)}</span>
-            </button>
-          })}
-        </div>
+        <LedgerRows records={data.ledger_entries} label="账目明细列表" onOpen={onOpen} />
       </section>
       <AnalyticsChart title="资金构成" description="" kind="donut" unit="元" rows={data.analytics.payment_composition.map((item) => ({ ...item, value: item.value / 100 }))} onHover={chartHover('composition')} onLeave={scheduleClose} onClick={chartClick('composition')} disableTooltip />
       <AnalyticsChart title="主要支出金额" kind="bar" unit="元" rows={data.analytics.vendor_distribution.map((item) => ({ ...item, value: item.value / 100 }))} itemColors={previewVendorKey === undefined ? undefined : { [previewVendorKey]: chartPalette.accent }} onHover={chartHover('vendor')} onLeave={scheduleClose} onClick={chartClick('vendor')} disableTooltip verticalScrollAfter={8} />

@@ -43,10 +43,14 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def list_project_records(db: Session, *, include_archived: bool = False) -> list[Record]:
+def list_project_records(
+    db: Session, *, include_archived: bool = False, record_type: str | None = None,
+) -> list[Record]:
     stmt = select(Record).where(Record.project_id == DEFAULT_PROJECT_ID)
     if not include_archived:
         stmt = stmt.where(Record.archived_at.is_(None))
+    if record_type is not None:
+        stmt = stmt.where(Record.record_type == record_type)
     return list(db.scalars(stmt.order_by(Record.created_at.desc())).all())
 
 

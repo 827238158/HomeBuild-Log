@@ -122,6 +122,23 @@ export interface LedgerResponse {
   }
 }
 
+export interface LedgerQueryResponse extends Pick<LedgerResponse, 'totals' | 'ledger_entries'> {
+  metric: 'all' | 'expense' | 'refund' | 'income' | 'net_expense'
+  sort: 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
+  limit: number | null
+  matched_count: number
+  scope: {
+    date_from: string | null
+    date_to: string | null
+    vendor_name: string | null
+    space_name: string | null
+    stage_name: string | null
+    keyword: string | null
+    amount_min_minor: number | null
+    amount_max_minor: number | null
+  }
+}
+
 export interface IssueBoardResponse {
   columns: Array<{ status: string; label: string; items: ProjectionRecord[] }>
   total: number
@@ -542,6 +559,10 @@ export const getTimeline = (params: Record<string, string> = {}) =>
   requestJson<TimelineResponse>(withQuery(`${API_BASE}/timeline`, params))
 export const getLedgerSummary = (params: Record<string, string> = {}) =>
   requestJson<LedgerResponse>(withQuery(`${API_BASE}/ledger/summary`, params))
+export const queryLedger = (question: string, signal: AbortSignal) =>
+  requestJson<LedgerQueryResponse>(`${API_BASE}/ledger/query`, {
+    method: 'POST', body: JSON.stringify({ question }), signal,
+  })
 export const getIssueBoard = (params: Record<string, string> = {}) =>
   requestJson<IssueBoardResponse>(withQuery(`${API_BASE}/issues/board`, params))
 export const getSpaceArchive = (id: string) =>
