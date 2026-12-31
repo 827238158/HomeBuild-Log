@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from app.db import create_database_engine, create_session_factory
 from app.health import HealthChecker, RuntimeHealthChecker
 from app.qq_bot_store import STATE_FILENAME, BotStore
 from app.qq_ledger import ledger_reply
+from app.qq_todos import todo_reply
 
 # 无需认证即可访问的路径前缀
 _PUBLIC_PREFIXES = ("/api/v1/health", "/api/v1/auth", "/openapi.json", "/docs", "/redoc")
@@ -134,9 +135,18 @@ def create_app(
                 session_factory, secrets_config.get_ai_config(), app.state.ai_http_client, question,
             )
 
+        def change_weekly_todo(
+            command: str, request_key: str, active: Callable[[], bool],
+        ) -> list[str]:
+            return todo_reply(
+                session_factory, secrets_config.get_ai_config(), app.state.ai_http_client,
+                command, request_key, active,
+            )
+
         bot = BotService(
             bot_store, paths.database_file,
             ledger_reply=lambda question: ledger_reply(question, lookup_ledger),
+            todo_reply=change_weekly_todo,
         )
         app.state.qq_bot = bot
         bot.commands.refresh()

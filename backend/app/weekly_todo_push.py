@@ -75,13 +75,17 @@ def render_pages(pending: list[str], completed: list[str] | None, now: dt.dateti
     header = f"装修周待办 · 本周 {monday:%m-%d} 至 {sunday:%m-%d}"
     if completed is None:
         header = "装修周待办 · 当前未完成"
+    sections = [("未解决待办" if completed is None else "本周未办", pending)]
+    if completed is not None:
+        sections.append(("今日已办", completed))
+    return render_sections(header, sections)
+
+
+def render_sections(header: str, sections: list[tuple[str, list[str]]]) -> list[str]:
     # 预留页码与章节标题，每条事项独占一行。
     page_budget = MAX_BYTES - len(header.encode()) - 40
     pages: list[str] = []
     current = ""
-    sections = [("未解决待办" if completed is None else "本周未办", pending)]
-    if completed is not None:
-        sections.append(("今日已办", completed))
     for label, lines in sections:
         heading = f"【{label} · {len(lines)} 项】"
         for index, line in enumerate(lines or ["无"]):

@@ -8,7 +8,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.ai_adapter import ai_failure, model_json
+from app.ai_adapter import ai_failure, request_mimo_json
 from app.core.config import AIConfig
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -133,35 +133,18 @@ def interpret_ledger_question(
     if not config.enabled or provider is None or not provider.api_key:
         raise HTTPException(503, "请先启用 AI 并配置小米 MiMo，才能使用智能查账。")
 
-    headers = (
-        {"api-key": provider.api_key}
-        if provider.auth_style == "api-key"
-        else {"Authorization": f"Bearer {provider.api_key}"}
-    )
     today = today or datetime.now(BEIJING).date()
     # 模型只收到问题和条件说明，正式账目由本地账本查询。
-    payload = {
-        "model": provider.model,
-        "messages": [
-            {"role": "system", "content": f"北京时间当前日期为 {today}。\n{_PROMPT}"},
-            {"role": "user", "content": question},
-        ],
-        "stream": False,
-        "temperature": 0,
-        "thinking": {"type": "disabled"},
-        "max_completion_tokens": 1024,
-        "response_format": {"type": "json_object"},
-    }
     try:
-        response = http_client.post(
-            f"{provider.base_url}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=httpx.Timeout(config.timeout_seconds),
+        content = request_mimo_json(
+            provider, http_client,
+            [
+                {"role": "system", "content": f"北京时间当前日期为 {today}。\n{_PROMPT}"},
+                {"role": "user", "content": question},
+            ],
+            timeout=config.timeout_seconds,
         )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        return LedgerQueryDraft.model_validate_json(model_json(content), strict=True)
+        return LedgerQueryDraft.model_validate_json(content, strict=True)
     except httpx.TimeoutException as exc:
         raise HTTPException(504, "MiMo 查账响应超时，请重试。") from exc
     except httpx.HTTPError as exc:

@@ -32,6 +32,36 @@ def model_json(content: str) -> str:
     return cleaned
 
 
+def request_mimo_json(
+    provider: AIProviderConfig,
+    client: httpx.Client,
+    messages: list[dict[str, str]],
+    *,
+    timeout: float,
+) -> str:
+    headers = (
+        {"api-key": provider.api_key}
+        if provider.auth_style == "api-key"
+        else {"Authorization": f"Bearer {provider.api_key}"}
+    )
+    response = client.post(
+        f"{provider.base_url}/chat/completions",
+        headers=headers,
+        json={
+            "model": provider.model,
+            "messages": messages,
+            "stream": False,
+            "temperature": 0,
+            "thinking": {"type": "disabled"},
+            "max_completion_tokens": 1024,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=httpx.Timeout(timeout),
+    )
+    response.raise_for_status()
+    return model_json(response.json()["choices"][0]["message"]["content"])
+
+
 def ai_failure(exc: Exception) -> tuple[str, str]:
     # 不透传供应商正文、请求地址及异常字符串，避免泄露凭据或原始记录。
     if isinstance(exc, httpx.TimeoutException):

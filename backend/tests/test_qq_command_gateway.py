@@ -20,7 +20,11 @@ def test_bound_session_and_heartbeat_during_reply(monkeypatch, kind, expected):
         {"op": 0, "t": "READY"},
     ]
     other = "C2C_MESSAGE_CREATE" if kind == "group" else "GROUP_AT_MESSAGE_CREATE"
-    command = "/查账 给科凡定制总共花了多少，主要花在哪？" if kind == "group" else "/待办"
+    command = {
+        "GROUP_MESSAGE_CREATE": "/待办 明天新增量窗户",
+        "GROUP_AT_MESSAGE_CREATE": "/查账 给科凡定制总共花了多少，主要花在哪？",
+        "C2C_MESSAGE_CREATE": "/待办",
+    }[expected]
     for event, target, msg_id, text in [
         (other, "bound", "1", command),
         ("GROUP_MESSAGE_CREATE", "bound", "2", command),

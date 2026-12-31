@@ -1,4 +1,4 @@
-"""已绑定会话的只读 QQ 指令。"""
+"""已绑定会话的 QQ 指令。"""
 
 import asyncio
 import datetime as dt
@@ -7,6 +7,7 @@ import sqlite3
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 
 from app.qq_bot_client import PageError, send_reply
 from app.qq_bot_gateway import listen_commands
@@ -14,6 +15,7 @@ from app.qq_bot_store import BotConfig, BotStore
 from app.weekly_todo_push import BEIJING, read_lists, render_pages
 
 LOG = logging.getLogger("uvicorn.error.qq_bot_commands")
+TodoReply = Callable[[str, str, Callable[[], bool]], list[str]]
 
 
 def pending_todos(database: Path, now: dt.datetime) -> list[str]:
@@ -28,14 +30,18 @@ COMMANDS: dict[str, Callable[[Path, dt.datetime], list[str]]] = {
 class CommandListener:
     def __init__(
         self, store: BotStore, database: Path, *, ledger_reply: Callable[[str], str] | None = None,
+        todo_reply: TodoReply | None = None,
     ):
         self.store = store
         self.database = database
         self.ledger_reply = ledger_reply
+        self.todo_reply = todo_reply
         self.task: asyncio.Task | None = None
+        self.stopped = Event()
         self.recent: deque[tuple[str, str]] = deque(maxlen=512)
 
     def stop(self):
+        self.stopped.set()
         if self.task:
             self.task.cancel()
 
@@ -43,21 +49,34 @@ class CommandListener:
         self.stop()
         config = self.store.read()
         if config and config.commands_enabled and config.recipient and config.recipient_kind:
-            self.task = asyncio.create_task(self.run(config))
+            self.stopped = Event()
+            self.task = asyncio.create_task(self.run(config, self.stopped))
 
-    async def run(self, config: BotConfig):
+    async def run(self, config: BotConfig, stopped: Event):
         def accepts_command(text: str) -> bool:
-            return text in COMMANDS or (
-                self.ledger_reply is not None and text.split(maxsplit=1)[:1] == ["/查账"]
+            parts = text.split(maxsplit=1)
+            return (
+                text in COMMANDS
+                or (parts[:1] == ["/查账"] and self.ledger_reply is not None)
+                or (len(parts) == 2 and parts[0] == "/待办" and self.todo_reply is not None)
             )
+
+        def active() -> bool:
+            if stopped.is_set():
+                return False
+            current = self.store.read()
+            return bool(current and current.commands_enabled and (
+                current.app_id, current.app_secret, current.recipient_kind, current.recipient
+            ) == (config.app_id, config.app_secret, config.recipient_kind, config.recipient))
 
         async def handle(text: str, msg_id: str):
             text = text.strip()
+            if not msg_id or not accepts_command(text):
+                return
             args = text.split(maxsplit=1)
             handler = COMMANDS.get(text)
-            ledger = self.ledger_reply if args[:1] == ["/查账"] else None
             key = (config.app_id, msg_id)
-            if not (handler or ledger) or not msg_id or key in self.recent:
+            if key in self.recent:
                 return
             self.recent.append(key)
             try:
@@ -65,15 +84,17 @@ class CommandListener:
                     pages = await asyncio.to_thread(
                         handler, self.database, dt.datetime.now(BEIJING),
                     )
-                else:
-                    assert ledger is not None
+                elif args[0] == "/待办" and self.todo_reply is not None:
+                    pages = await asyncio.to_thread(
+                        self.todo_reply, args[1], f"{config.app_id}:{msg_id}", active,
+                    )
+                elif self.ledger_reply is not None:
                     question = args[1] if len(args) == 2 else ""
-                    pages = [await asyncio.to_thread(ledger, question)]
-                # 查询期间可能已关闭指令或切换目标。
-                current = self.store.read()
-                if not current or not current.commands_enabled or (
-                    current.app_id, current.recipient_kind, current.recipient
-                ) != (config.app_id, config.recipient_kind, config.recipient):
+                    pages = [await asyncio.to_thread(self.ledger_reply, question)]
+                else:
+                    return
+                # 处理期间可能已关闭指令或切换目标。
+                if not pages or not active():
                     return
                 limit = 4 if config.recipient_kind == "private" else 5
                 if len(pages) > limit:

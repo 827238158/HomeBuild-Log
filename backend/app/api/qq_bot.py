@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.qq_bot_client import send_messages
-from app.qq_bot_commands import CommandListener
+from app.qq_bot_commands import CommandListener, TodoReply
 from app.qq_bot_gateway import receive_target
 from app.qq_bot_store import BotConfig, BotStore, valid_app_id
 from app.weekly_todo_push import BEIJING, deliver_weekly, next_slot, run_schedule
@@ -86,10 +86,13 @@ class Binding:
 class BotService:
     def __init__(
         self, store: BotStore, database: Path, *, ledger_reply: Callable[[str], str] | None = None,
+        todo_reply: TodoReply | None = None,
     ) -> None:
         self.store = store
         self.database = database
-        self.commands = CommandListener(store, database, ledger_reply=ledger_reply)
+        self.commands = CommandListener(
+            store, database, ledger_reply=ledger_reply, todo_reply=todo_reply,
+        )
         self.binding: Binding | None = None
         self.task: asyncio.Task | None = None
 

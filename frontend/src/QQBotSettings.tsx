@@ -273,9 +273,9 @@ export function QQBotSettings() {
         <h3 id="qq-bot-commands">QQ 指令</h3>
         <p className="qq-bot-muted">
           {settings.recipient_kind === 'group'
-            ? '开启后，已绑定群里的成员都可以 @Bot 发送 /待办，Bot 会在群里回复当前待办。'
+            ? '已绑定群的成员均可 @Bot 发送 /待办 或 /查账。/待办 后写明日期和操作，可以新增、编辑或勾选待办。'
             : settings.recipient_kind === 'private'
-              ? '开启后，在已绑定的私聊里发送 /待办，即可查看当前待办。'
+              ? '在已绑定的私聊里发送 /待办 或 /查账。/待办 后写明日期和操作，可以新增、编辑或勾选待办。'
               : '请先绑定接收目标。私聊发送 /待办，群聊需先 @Bot 再发送 /待办。'}
         </p>
         <label className="qq-bot-toggle">
