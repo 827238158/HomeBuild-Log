@@ -25,7 +25,8 @@ def _provider(draft, calls=None):
         assert draft is not None, "This instruction should be rejected before invoking MiMo"
         if calls is not None:
             calls.append(json.loads(request.content)["messages"])
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+        result = {"items": draft if isinstance(draft, list) else [draft]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
 
     return httpx.Client(transport=httpx.MockTransport(respond))
 
@@ -173,6 +174,28 @@ def test_qq_can_record_past_completed_todo_from_natural_language():
     assert row["date"] == "2026-12-23" and row["done"]
     completed_at = dt.datetime.fromisoformat(row["completed_at"]).astimezone(BEIJING)
     assert completed_at == dt.datetime(2026, 12, 23, tzinfo=BEIJING)
+
+
+def test_qq_can_mix_completed_and_pending_todos_in_one_natural_message():
+    client = _client()
+    message = "记一下，今天复尺和选灯都做完了，明天还要验收和订门"
+    pages = _run(client, message, [
+        {"action": "record_done", "plan": 1, "new_text": "复尺"},
+        {"action": "record_done", "plan": 1, "new_text": "选灯"},
+        {"action": "add", "plan": 2, "new_text": "验收"},
+        {"action": "add", "plan": 2, "new_text": "订门"},
+    ])
+    assert "已处理 4 项待办" in pages[0]
+    rows = {row["text"]: row for row in client.get(f"{URL}?start=2026-12-24").json()}
+    assert {name for name, row in rows.items() if row["done"]} == {"复尺", "选灯"}
+    assert {name for name, row in rows.items() if row["date"] == "2026-12-25"} == {"验收", "订门"}
+
+    missing = _run(client, "今天记录已办复测，另外记录安排上门", [
+        {"action": "record_done", "plan": 1, "new_text": "复测"},
+        {"action": "add", "new_text": "安排上门"},
+    ], "app:2")
+    assert "请加上计划日期" in missing[0]
+    assert len(client.get(f"{URL}?start=2026-12-24").json()) == 4
 
 
 def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):

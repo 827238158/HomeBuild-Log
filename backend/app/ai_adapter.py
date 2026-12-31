@@ -38,6 +38,7 @@ def request_mimo_json(
     messages: list[dict[str, str]],
     *,
     timeout: float,
+    max_completion_tokens: int = 1024,
 ) -> str:
     headers = (
         {"api-key": provider.api_key}
@@ -53,7 +54,7 @@ def request_mimo_json(
             "stream": False,
             "temperature": 0,
             "thinking": {"type": "disabled"},
-            "max_completion_tokens": 1024,
+            "max_completion_tokens": max_completion_tokens,
             "response_format": {"type": "json_object"},
         },
         timeout=httpx.Timeout(timeout),
