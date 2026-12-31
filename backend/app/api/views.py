@@ -319,6 +319,11 @@ def run_ledger_query(
         interpret_ledger_question(ai_config, http_client, question, today=today)
         if question else LedgerQueryDraft(metric="all", scope=LedgerQueryScope())
     )
+    with session_factory() as db:
+        return execute_ledger_query(db, question, draft)
+
+
+def execute_ledger_query(db: Session, question: str, draft: LedgerQueryDraft) -> dict[str, Any]:
     scope = draft.scope
     if draft.metric == "clarify":
         raise HTTPException(422, clarify_message(draft.clarify_reason))
@@ -331,19 +336,18 @@ def run_ledger_query(
     ):
         raise HTTPException(422, "查账的金额下限高于上限，请核对后重试。")
 
-    with session_factory() as db:
-        filters = _ledger_scope_filters(db, question, scope)
-        entries = _ledger_entries(
-            db,
-            date_from=scope.date_from,
-            date_to=scope.date_to,
-            keyword=scope.keyword,
-            amount_min_minor=scope.amount_min_minor,
-            amount_max_minor=scope.amount_max_minor,
-            sort=draft.sort,
-            **filters,
-        )
-        totals, effective = _ledger_totals(entries)
+    filters = _ledger_scope_filters(db, question, scope)
+    entries = _ledger_entries(
+        db,
+        date_from=scope.date_from,
+        date_to=scope.date_to,
+        keyword=scope.keyword,
+        amount_min_minor=scope.amount_min_minor,
+        amount_max_minor=scope.amount_max_minor,
+        sort=draft.sort,
+        **filters,
+    )
+    totals, effective = _ledger_totals(entries)
     if draft.metric in {"expense", "refund", "income"}:
         effective = [entry for entry in effective if entry["direction"] == draft.metric]
     matched_count = len(effective)

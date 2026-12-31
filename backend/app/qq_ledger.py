@@ -3,7 +3,17 @@
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.api.views import _ledger_totals, execute_ledger_query, run_ledger_query
+from app.core.config import AIConfig
+from app.ledger_query import QUESTION_MAX_LENGTH, interpret_qq_ledger_question
+from app.qq_conversation import History, answer_from_records
+from app.weekly_todo_push import MAX_BYTES
 
 _DIRECTIONS = {"expense": "付款", "refund": "退款", "income": "收入"}
 _SORT_LABELS = {
@@ -109,3 +119,82 @@ def ledger_reply(question: str, query: Callable[[str], dict[str, Any]]) -> str:
         return format_ledger_reply(query(question.strip()))
     except HTTPException as exc:
         return str(exc.detail)
+
+
+def _ledger_evidence(result: dict[str, Any], group_by: str | None) -> dict[str, Any]:
+    entries = result["ledger_entries"]
+    preview = [{
+        "date": entry.get("occurred_date"),
+        "title": _short_text(entry["title"], 100),
+        "note": _short_text(entry.get("description") or "", 140),
+        "vendor": (entry.get("vendor") or {}).get("name"),
+        "direction": entry["direction"],
+        "amount_minor": entry["amount_minor"],
+    } for entry in entries[:12]]
+    evidence = {
+        "scope": result["scope"].model_dump(mode="json"),
+        "metric": result["metric"], "sort": result["sort"], "limit": result["limit"],
+        "totals_minor": result["totals"],
+        "matched_count": result["matched_count"],
+        "entries": preview,
+    }
+    if group_by is not None:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for entry in entries:
+            label = (
+                (entry.get("vendor") or {}).get("name") or "未填写交易对象"
+                if group_by == "vendor" else (entry.get("occurred_date") or "日期待补充")[:7]
+            )
+            grouped.setdefault(label, []).append(entry)
+        groups = [
+            {"name": label, "count": len(rows), **_ledger_totals(rows)[0]}
+            for label, rows in grouped.items()
+        ]
+        metric = result["metric"]
+        key = f"{metric}_minor" if metric in _DIRECTIONS else "net_expense_minor"
+        groups.sort(key=lambda row: (-row[key], row["name"]))
+        evidence.update(
+            group_by=group_by, group_count=len(groups), groups=groups[:16], group_sort_metric=key,
+        )
+    return evidence
+
+
+def conversational_ledger_reply(
+    session_factory: Callable[[], Session], config: AIConfig, client: httpx.Client,
+    question: str, *, history: History = (),
+) -> str:
+    if len(question) > QUESTION_MAX_LENGTH:
+        return f"查账问题最多 {QUESTION_MAX_LENGTH} 字。"
+    try:
+        if not question:
+            return format_ledger_reply(run_ledger_query(session_factory, config, client, ""))
+        plan = interpret_qq_ledger_question(config, client, question, history=history)
+        filter_text = "\n".join([*(prior_question for prior_question, _ in history), question])
+        queries = plan.queries
+        if plan.group_by:
+            queries = [query.model_copy(update={"limit": None}) for query in queries]
+        with session_factory() as db:
+            db.execute(text("BEGIN"))
+            results = [execute_ledger_query(db, filter_text, query) for query in queries]
+        reports = [_ledger_evidence(result, plan.group_by) for result in results]
+        evidence = {"queries": reports}
+        if len(results) == 2:
+            first, second = (result["totals"] for result in results)
+            evidence["first_minus_second_minor"] = {
+                key: value - second[key] for key, value in first.items()
+            }
+        fallback_sections = [format_ledger_reply(result) for result in results]
+        if len(results) > 1:
+            fallback_sections = [
+                "\n".join(section.splitlines()[:3]) for section in fallback_sections
+            ]
+        fallback = "\n\n".join(fallback_sections)
+        if len(fallback.encode()) > MAX_BYTES:
+            fallback = fallback.encode()[:MAX_BYTES - 3].decode(errors="ignore") + "…"
+        return answer_from_records(
+            config, client, question, evidence, fallback, history=history,
+        )
+    except HTTPException as exc:
+        return str(exc.detail)
+    except SQLAlchemyError:
+        return "账本暂时读不到，请稍后再试。"

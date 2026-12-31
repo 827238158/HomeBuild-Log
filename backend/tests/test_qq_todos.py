@@ -1,6 +1,7 @@
 import asyncio
 import datetime as dt
 import json
+from dataclasses import replace
 from threading import Event
 
 import httpx
@@ -31,20 +32,45 @@ def _provider(draft, calls=None):
     return httpx.Client(transport=httpx.MockTransport(respond))
 
 
-def _run(app_client, command, draft, key="app:1", *, active=lambda: True, now=NOW):
+def _run(app_client, command, draft, key="app:1", *, active=lambda: True, now=NOW, config=AI):
     sessions = create_session_factory(app_client.app.state.engine)
     with _provider(draft) as mimo:
-        return todo_reply(sessions, AI, mimo, command, key, active, now=now)
+        return todo_reply(sessions, config, mimo, command, key, active, now=now)
 
 
 def test_qq_todos_dates_resolve_across_new_year():
     today = dt.date(2026, 12, 31)
-    assert _dates("12月30日、1月2日、2026年1月2号、下下周一", today) == [
+    assert _dates("12月30日、1月2日、2026年1月2号、下下周一、1．1日、一月二十一号", today) == [
         ("12月30日", dt.date(2026, 12, 30)),
         ("1月2日", dt.date(2027, 1, 2)),
         ("2026年1月2号", dt.date(2026, 1, 2)),
         ("下下周一", dt.date(2027, 1, 11)),
+        ("1．1日", dt.date(2027, 1, 1)),
+        ("一月二十一号", dt.date(2027, 1, 21)),
     ]
+
+
+def test_qq_todos_pass_spoken_and_dotted_dates_to_mimo():
+    client = _client()
+    now = dt.datetime(2026, 12, 31, 17, 58, tzinfo=BEIJING)
+    sessions = create_session_factory(client.app.state.engine)
+    examples = [
+        ("1.1号", "新增1.1号待办，安装米家空调并测试", "安装米家空调并测试"),
+        ("一月一号", "一月一号帮我记个待办，验收冰箱", "验收冰箱"),
+    ]
+    for index, (date_text, command, title) in enumerate(examples, 1):
+        calls = []
+        with _provider({"action": "add", "plan": 1, "new_text": title}, calls) as mimo:
+            pages = todo_reply(sessions, AI, mimo, command, f"app:{index}", lambda: True, now=now)
+        (messages,) = calls
+        assert f"{date_text} → 2027-01-01" in messages[0]["content"]
+        assert messages[1]["content"] == command
+        assert f"已新增待办 · {title}" in pages[0]
+
+    rows = client.get(f"{URL}?start=2027-01-01").json()
+    assert {(row["date"], row["text"]) for row in rows} == {
+        ("2027-01-01", title) for _, _, title in examples
+    }
 
 
 def test_qq_todos_share_web_rows_and_keep_message_idempotency():
@@ -87,12 +113,15 @@ def test_qq_todos_share_web_rows_and_keep_message_idempotency():
 
 def test_qq_todos_reject_missing_dates_unverifiable_fields_and_ambiguous_targets():
     client = _client()
-    assert "计划日期" in _run(client, "新增量窗户", None)[0]
+    clarify = {"action": "clarify", "reason": "date"}
+    assert "计划日期" in _run(client, "新增量窗户", clarify)[0]
+    assert "计划日期" in _run(client, "新增待办，核对 1.1 米高的窗户", clarify)[0]
+    assert "无效" in _run(client, "新增2.30号待办，量窗户", None)[0]
     assert "无效" in _run(client, "2026-02-30 新增量窗户", None)[0]
     assert "计划日期" in _run(client, "明天新增量窗户", {
         "action": "add", "plan": 2, "new_text": "量窗户",
     })[0]
-    assert "没有解析成功" in _run(client, "明天新增量窗户", {
+    assert "没有返回有效结果" in _run(client, "明天新增量窗户", {
         "action": "add", "plan": "1.0", "new_text": "量窗户",
     })[0]
     assert "完整的待办名称" in _run(client, "明天新增量窗户", {
@@ -130,20 +159,21 @@ def test_qq_todos_roll_back_when_listener_stops_and_limit_reply_size():
 
 def test_qq_records_explicit_done_and_mixed_batches_without_a_model():
     client = _client()
+    offline = replace(AI, enabled=False)
     now = dt.datetime(2026, 12, 31, 15, tzinfo=BEIJING)
     day = "2026-12-31"
     title = "重新协商好餐边柜岩板方案"
-    pages = _run(client, f"记录下今天已办：{title}", None, now=now)
+    pages = _run(client, f"记录下今天已办：{title}", None, now=now, config=offline)
     assert f"已记录已办 · {title}" in pages[0] and f"已完成 · {title}" in pages[0]
     (first,) = client.get(f"{URL}?start={day}").json()
     assert first["done"] and dt.datetime.fromisoformat(first["completed_at"]) == now
 
     pending = client.post(URL, json={"date": day, "text": "量窗户"}).json()
     command = "今天已办：\n1、量窗户\n2、选灯；明天待办：验收、3.5平柜体报价"
-    pages = _run(client, command, None, "app:2", now=now)
+    pages = _run(client, command, None, "app:2", now=now, config=offline)
     assert "已处理 4 项待办" in pages[0]
     assert all(value in "\n".join(pages) for value in (day, "2027-01-01", "未完成 · 验收"))
-    assert "已经处理过" in _run(client, command, None, "app:2", now=now)[0]
+    assert "已经处理过" in _run(client, command, None, "app:2", now=now, config=offline)[0]
     rows = {row["text"]: row for row in client.get(f"{URL}?start={day}").json()}
     assert len(rows) == 5
     assert rows["量窗户"]["done"] and rows["量窗户"]["id"] == pending["id"]
@@ -154,14 +184,17 @@ def test_qq_records_explicit_done_and_mixed_batches_without_a_model():
 
 def test_qq_batch_rolls_back_on_invalid_or_ambiguous_items():
     client = _client()
+    offline = replace(AI, enabled=False)
     week = f"{URL}?start=2026-12-24"
-    assert "不能晚于今天" in _run(client, "今天待办：选灯；明天已办：复尺", None)[0]
-    assert "每组事项都需要日期" in _run(client, "今天待办：选灯；已办：复尺", None)[0]
-    assert "重复" in _run(client, "今天待办：选灯；今天已办：选灯", None)[0]
+    assert "不能晚于今天" in _run(client, "今天待办：选灯；明天已办：复尺", None, config=offline)[0]
+    assert "每组事项都需要日期" in _run(
+        client, "今天待办：选灯；已办：复尺", None, config=offline,
+    )[0]
+    assert "重复" in _run(client, "今天待办：选灯；今天已办：选灯", None, config=offline)[0]
     assert client.get(week).json() == []
     for _ in range(2):
         assert client.post(URL, json={"date": "2026-12-24", "text": "复尺"}).status_code == 201
-    result = _run(client, "明天待办：选灯；今天已办：复尺", None)
+    result = _run(client, "明天待办：选灯；今天已办：复尺", None, config=offline)
     assert "多条同名" in result[0]
     assert len(client.get(week).json()) == 2
     assert client.get("/api/v1/audit?target_table=weekly_todos").json() == []
@@ -201,6 +234,45 @@ def test_qq_can_mix_completed_and_pending_todos_in_one_natural_message():
     assert len(client.get(f"{URL}?start=2026-12-24").json()) == 4
 
 
+def test_qq_todo_answers_from_actual_completion_records_and_never_writes():
+    client = _client()
+    week = f"{URL}?start=2026-12-23"
+    row = client.post(URL, json={"date": "2026-12-23", "text": "验收冰箱"}).json()
+    patched = client.patch(f"{URL}/{row['id']}", json={
+        "version": row["version"], "done": True, "completed_date": "2026-12-24",
+    })
+    assert patched.status_code == 200, patched.text
+    client.post(URL, json={"date": "2026-12-24", "text": "订门"})
+    before = client.get(week).json()
+    calls = []
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        assert [message["role"] for message in messages] == ["system", "user"]
+        assert messages[1]["content"] == "今天已办：都做完了什么？"
+        calls.append(messages)
+        if len(calls) == 1:
+            draft = {"query": {
+                "date_from": "2026-12-24", "date_to": "2026-12-24",
+                "date_field": "completed", "status": "done",
+            }}
+        else:
+            evidence = json.loads(messages[0]["content"].split("本轮查询结果：", 1)[1])
+            assert evidence["total"] == 1
+            assert evidence["items"] == [{
+                "title": "验收冰箱", "planned_date": "2026-12-23", "done": True,
+                "completed_date": "2026-12-24",
+            }]
+            draft = {"answer": "今天完成了验收冰箱，原定昨天。"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        pages = todo_reply(create_session_factory(client.app.state.engine), AI, mimo,
+                           "今天已办：都做完了什么？", "query", lambda: True, now=NOW)
+    assert len(calls) == 2 and pages == ["今天完成了验收冰箱，原定昨天。"]
+    assert client.get(week).json() == before
+
+
 def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):
     client = _client()
     state = client.app.state
@@ -213,10 +285,11 @@ def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):
     async def listen(app_id, secret, kind, recipient, handle, *, accepts_command):
         assert (kind, recipient) == ("group", "bound")
         assert accepts_command("/待办") and accepts_command("/待办 明天新增量窗户")
+        assert accepts_command("/代办 明天新增量窗户") and not accepts_command("/代查 明天有什么")
         assert not accepts_command("明天新增量窗户") and not accepts_command("/待办明天新增量窗户")
         await handle("明天新增量窗户", "ordinary")
         await handle("/待办明天新增量窗户", "unknown")
-        await handle("/待办 明天新增量窗户", "written")
+        await handle("/代办 明天新增量窗户", "written")
         await handle("/待办 明天新增量窗户", "written")
         await handle("/待办", "query")
         done.set()

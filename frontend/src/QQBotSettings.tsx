@@ -273,9 +273,9 @@ export function QQBotSettings() {
         <h3 id="qq-bot-commands">QQ 指令</h3>
         <p className="qq-bot-muted">
           {settings.recipient_kind === 'group'
-            ? '已绑定群的成员均可 @Bot 发送 /待办 或 /查账。/待办 后写明日期和操作，可以新增、编辑或勾选待办。'
+            ? '已绑定群的成员均可 @Bot 后用 /待办 或 /查账 提问，回复在群内可见。也可以用 /待办 新增或修改事项。'
             : settings.recipient_kind === 'private'
-              ? '在已绑定的私聊里发送 /待办 或 /查账。/待办 后写明日期和操作，可以新增、编辑或勾选待办。'
+              ? '在已绑定的私聊里用 /待办 或 /查账 提问，也可以用 /待办 新增或修改事项。'
               : '请先绑定接收目标。私聊发送 /待办，群聊需先 @Bot 再发送 /待办。'}
         </p>
         <label className="qq-bot-toggle">
@@ -289,6 +289,7 @@ export function QQBotSettings() {
             }} />
           <span>开启 QQ 指令</span>
         </label>
+        <p className="qq-bot-muted">智能问答会将当前问题、近期指令问答和部分查询摘要发送给已配置的 MiMo。</p>
         <p className="qq-bot-muted">关闭指令后，周待办仍按原设置推送。</p>
         {feedback('commands')}
       </section>

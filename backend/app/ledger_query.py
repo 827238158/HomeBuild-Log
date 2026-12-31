@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.ai_adapter import ai_failure, request_mimo_json
 from app.core.config import AIConfig
+from app.qq_conversation import History, request_draft
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 QUESTION_MAX_LENGTH = 300
@@ -124,6 +125,29 @@ class LedgerQueryDraft(BaseModel):
     sort: LedgerSort = "date_desc"
     limit: QueryLimit | None = None
     clarify_reason: ClarifyReason | None = None
+
+
+class QQLedgerDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    queries: list[LedgerQueryDraft] = Field(min_length=1, max_length=4)
+    group_by: Literal["vendor", "month"] | None = None
+
+
+def interpret_qq_ledger_question(
+    config: AIConfig, client: httpx.Client, question: str, *, history: History = (),
+) -> QQLedgerDraft:
+    today = datetime.now(BEIJING).date()
+    return request_draft(config, client, (
+        f"北京时间当前日期为 {today}。\n{_PROMPT}\n"
+        'QQ 查账使用外层格式 {"queries":[查询条件],"group_by":null}，用以上结构填每个查询条件。'
+        '普通查账查一次；要比较月份、日期或不同对象时分别生成查询，最多四组，'
+        '这些情况无需使用 unsupported_comparison。'
+        '要按商家统计时 group_by 用 vendor，按月份统计用 month，单笔流水排序时保持 null。'
+        '分组查询按金额汇总，不要给单笔 limit。'
+        '能按这两个维度分组时无需使用 unsupported_aggregation。'
+        '结合此前问答理解指代，当前问题指定的范围优先。'
+        '档案名称和关键词须来自用户问过的话。指代不清且影响查询范围时，返回 clarify。'
+    ), question, QQLedgerDraft, history=history)
 
 
 def interpret_ledger_question(

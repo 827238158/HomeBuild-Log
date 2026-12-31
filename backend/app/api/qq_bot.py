@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import secrets
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -14,7 +13,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.qq_bot_client import send_messages
-from app.qq_bot_commands import CommandListener, TodoReply
+from app.qq_bot_commands import CommandListener, LedgerReply, TodoReply
 from app.qq_bot_gateway import receive_target
 from app.qq_bot_store import BotConfig, BotStore, valid_app_id
 from app.weekly_todo_push import BEIJING, deliver_weekly, next_slot, run_schedule
@@ -85,7 +84,7 @@ class Binding:
 
 class BotService:
     def __init__(
-        self, store: BotStore, database: Path, *, ledger_reply: Callable[[str], str] | None = None,
+        self, store: BotStore, database: Path, *, ledger_reply: LedgerReply | None = None,
         todo_reply: TodoReply | None = None,
     ) -> None:
         self.store = store

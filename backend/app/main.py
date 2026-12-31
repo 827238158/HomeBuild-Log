@@ -28,14 +28,14 @@ from app.api.sources import router as sources_router
 from app.api.topics import router as topics_router
 from app.api.transcriptions import router as transcriptions_router
 from app.api.views import router as views_router
-from app.api.views import run_ledger_query
 from app.api.weekly_todos import router as weekly_todos_router
 from app.core.config import SecretsConfig
 from app.core.paths import PROJECT_ROOT, StoragePaths, ensure_storage_directories, get_storage_paths
 from app.db import create_database_engine, create_session_factory
 from app.health import HealthChecker, RuntimeHealthChecker
 from app.qq_bot_store import STATE_FILENAME, BotStore
-from app.qq_ledger import ledger_reply
+from app.qq_conversation import History
+from app.qq_ledger import conversational_ledger_reply
 from app.qq_todos import todo_reply
 
 # 无需认证即可访问的路径前缀
@@ -130,22 +130,23 @@ def create_app(
         bot_store.initialize()
         session_factory = create_session_factory(engine)
 
-        def lookup_ledger(question: str):
-            return run_ledger_query(
+        def lookup_ledger(question: str, history: History) -> str:
+            return conversational_ledger_reply(
                 session_factory, secrets_config.get_ai_config(), app.state.ai_http_client, question,
+                history=history,
             )
 
         def change_weekly_todo(
-            command: str, request_key: str, active: Callable[[], bool],
+            command: str, request_key: str, active: Callable[[], bool], history: History,
         ) -> list[str]:
             return todo_reply(
                 session_factory, secrets_config.get_ai_config(), app.state.ai_http_client,
-                command, request_key, active,
+                command, request_key, active, history=history,
             )
 
         bot = BotService(
             bot_store, paths.database_file,
-            ledger_reply=lambda question: ledger_reply(question, lookup_ledger),
+            ledger_reply=lookup_ledger,
             todo_reply=change_weekly_todo,
         )
         app.state.qq_bot = bot

@@ -1,14 +1,20 @@
 import asyncio
+import json
 from datetime import date
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
 from app import qq_bot_commands
+from app.db import create_session_factory
 from app.ledger_query import LedgerQueryScope
 from app.qq_bot_store import BotStore
-from app.qq_ledger import format_ledger_reply, ledger_reply
+from app.qq_ledger import conversational_ledger_reply, format_ledger_reply, ledger_reply
 from app.weekly_todo_push import MAX_BYTES
+from tests.record_context import record_context
+from tests.test_qq_todos import AI
+from tests.test_views import _client, _record, _source
 
 
 def test_ledger_reply_starts_with_net_and_includes_purpose_and_counterparty():
@@ -90,6 +96,51 @@ def test_ledger_reply_explains_known_errors():
     assert ledger_reply("有多少", query) == "请明确要查的范围。"
 
 
+def test_conversational_ledger_compares_local_effective_totals():
+    client = _client()
+    record_context(client)
+    source_id = _source(client, "不应交给 MiMo 的来源原文")
+    for title, status, day, amount in (
+        ("十一月瓷砖", "paid", "2026-11-15", 62500),
+        ("十二月瓷砖", "paid", "2026-12-10", 93000),
+        ("瓷砖待付尾款", "planned", "2026-12-12", 40000),
+    ):
+        _record(client, source_id, {
+            "record_type": "ledger", "ledger_kind": "payment", "direction": "expense",
+            "title": title, "status": status, "payment_kind": "other", "occurred_date": day,
+            "amount_minor": amount,
+        })
+    calls = []
+    question = "那12月和11月分别付了多少？"
+    history = (("/查账 瓷砖付了多少？", "我查到了瓷砖付款。"),)
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        assert [message["role"] for message in messages] == ["system", "user", "assistant", "user"]
+        assert [message["content"] for message in messages[1:]] == [*history[0], question]
+        calls.append(messages)
+        if len(calls) == 1:
+            draft = {"queries": [{
+                "metric": "expense",
+                "scope": {"keyword": "瓷砖", "date_from": start, "date_to": end},
+            } for start, end in [("2026-12-01", "2026-12-31"), ("2026-11-01", "2026-11-30")]]}
+        else:
+            content = messages[0]["content"]
+            evidence = json.loads(content.split("本轮查询结果：", 1)[1])
+            reports = evidence["queries"]
+            assert [report["totals_minor"]["expense_minor"] for report in reports] == [93000, 62500]
+            assert evidence["first_minus_second_minor"]["expense_minor"] == 30500
+            assert "不应交给 MiMo 的来源原文" not in content and "瓷砖待付尾款" not in content
+            draft = {"answer": "12月付了930元，11月付了625元。"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        answer = conversational_ledger_reply(
+            create_session_factory(client.app.state.engine), AI, mimo, question, history=history,
+        )
+    assert len(calls) == 2 and answer == "12月付了930元，11月付了625元。"
+
+
 @pytest.mark.parametrize("recipient_kind", ["group", "private"])
 def test_qq_ledger_routes_to_bound_chat(tmp_path, monkeypatch, recipient_kind):
     store = BotStore(tmp_path / "qq.sqlite3")
@@ -101,8 +152,8 @@ def test_qq_ledger_routes_to_bound_chat(tmp_path, monkeypatch, recipient_kind):
     questions, replies = [], []
     question = "给科凡定制总共花了多少，主要花在哪？"
 
-    def answer(question):
-        questions.append(question)
+    def answer(question, history):
+        questions.append((question, history))
         return "账本摘要"
 
     async def exercise():
@@ -114,6 +165,7 @@ def test_qq_ledger_routes_to_bound_chat(tmp_path, monkeypatch, recipient_kind):
             assert not accepts_command("/查账其他")
             await handle(f" /查账  {question} ", "one")
             await handle(f" /查账  {question} ", "one")
+            await handle("/查账 上个月瓷砖付了多少？", "second")
             await handle(" /查账 ", "total")
             await handle("/查账其他", "two")
             done.set()
@@ -130,9 +182,71 @@ def test_qq_ledger_routes_to_bound_chat(tmp_path, monkeypatch, recipient_kind):
 
     assert config is not None
     asyncio.run(exercise())
-    assert questions == [question, ""]
-    assert len(replies) == 2
-    assert [reply[0] for reply in replies] == [["账本摘要"], ["账本摘要"]]
-    assert [reply[-3:] for reply in replies] == [
-        (recipient_kind, "recipient", "one"), (recipient_kind, "recipient", "total"),
+    first = (f"/查账  {question}", "账本摘要")
+    assert questions == [
+        (question, ()),
+        ("上个月瓷砖付了多少？", (first,)),
+        ("", (first, ("/查账 上个月瓷砖付了多少？", "账本摘要"))),
     ]
+    assert [reply[0] for reply in replies] == [["账本摘要"]] * 3
+    assert [reply[-3:] for reply in replies] == [
+        (recipient_kind, "recipient", key) for key in ("one", "second", "total")
+    ]
+
+
+def test_qq_history_is_shared_bounded_and_cleared_after_idle(tmp_path, monkeypatch):
+    store = BotStore(tmp_path / "qq.sqlite3")
+    store.initialize()
+    saved = store.save_credentials("1001", "secret")
+    store.set_recipient(saved, "group", "recipient")
+    store.set_enabled(True, commands=True)
+    seen = []
+
+    def ledger(question, history):
+        seen.append(history)
+        return f"账本 {question}"
+
+    def todo(question, key, active, history):
+        seen.append(history)
+        return [f"待办 {question}"]
+
+    async def exercise():
+        done = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        call_later = loop.call_later
+        expiries = []
+
+        def track_expiry(delay, callback, *args, **kwargs):
+            timer = call_later(delay, callback, *args, **kwargs)
+            if delay == 900:
+                expiries.append((timer, callback))
+            return timer
+
+        async def listen(app_id, secret, kind, recipient, handle, *, accepts_command):
+            for index in range(101):
+                await handle(f"/查账 第{index}笔", f"ledger-{index}")
+            await handle("/代办 哪天验收？", "todo")
+            assert all(timer.cancelled() for timer, _ in expiries[:-1])
+            timer, clear = expiries[-1]
+            assert not timer.cancelled()
+            clear()
+            await handle("/查账 这个月呢？", "after-idle")
+            done.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(loop, "call_later", track_expiry)
+        monkeypatch.setattr(qq_bot_commands, "listen_commands", listen)
+        monkeypatch.setattr(qq_bot_commands, "send_reply", lambda *args: None)
+        listener = qq_bot_commands.CommandListener(
+            store, tmp_path / "db", ledger_reply=ledger, todo_reply=todo,
+        )
+        listener.refresh()
+        try:
+            await asyncio.wait_for(done.wait(), timeout=5)
+        finally:
+            listener.stop()
+            await asyncio.gather(listener.task, return_exceptions=True)
+
+    asyncio.run(exercise())
+    assert not seen[0] and not seen[-1]
+    assert seen[-2] == tuple((f"/查账 第{i}笔", f"账本 第{i}笔") for i in range(93, 101))
