@@ -68,7 +68,7 @@ def test_qq_todos_share_web_rows_and_keep_message_idempotency():
     assert stale.status_code == 409
 
     pages = _run(client, "昨天完成了下周一的复尺", {
-        "action": "complete", "plan": 2, "target": "复尺", "completed_on": 1,
+        "action": "complete", "plan": 1, "target": "复尺", "completed_on": 2,
     }, "app:3")
     assert "已完成 · 复尺" in pages[0]
     (checked,) = client.get(week).json()

@@ -51,6 +51,8 @@ _SECTION_HEADER = re.compile(
 )
 _UNDATED_HEADER = re.compile(r"(?:^|(?<=[\r\n;；]))" + _RECORD_PREFIX + _STATUS)
 _LIST_MARKER = re.compile(r"^(?:\d{1,2}(?:[、)）]|[.．](?!\d))|[-•]\s+)\s*")
+_DATED_TITLE = re.compile(r"^\s*的\s*")
+_STATED_COMPLETION = re.compile(r"^\s*(?:已经|刚刚|已|才|就|也)?\s*(?:完成|做完|办完|搞定)")
 _PROMPT = (
     '提取用户指令中的全部周待办操作，按原话顺序输出 JSON 对象 {"items":[{...}]}。'
     '即使只有一项也用 items 数组。每项字段：'
@@ -142,6 +144,36 @@ def _name_key(title: str) -> str:
     return " ".join(normalize("NFKC", title).casefold().split())
 
 
+def _bind_stated_dates(
+    intent: TodoIntent, command: str, dates: list[tuple[str, dt.date]],
+) -> TodoIntent:
+    target = intent.target or (intent.new_text if intent.action == "record_done" else None)
+    if target is None:
+        return intent
+    name = _name_key(target)
+    plans = {}
+    completions = {}
+    for index, match in enumerate(_DATE_TOKEN.finditer(command), 1):
+        remaining = command[match.end():]
+        title_start = _DATED_TITLE.match(remaining)
+        day = dates[index - 1][1]
+        if title_start and _name_key(remaining[title_start.end():]).startswith(name):
+            plans[day] = index
+        if _STATED_COMPLETION.match(remaining):
+            completions[day] = index
+    if len(plans) > 1:
+        raise HTTPException(422, "这条待办的原计划日期不明确，请核对日期后重发。")
+    if not plans:
+        return intent
+    # 「今天完成了昨天的 X」中，「昨天的 X」直接确定了原计划日期。
+    updates = {"plan": next(iter(plans.values()))}
+    if intent.action in {"complete", "record_done"} and len(completions) == 1:
+        updates["completed_on"] = next(iter(completions.values()))
+    elif intent.action == "complete" and len({day for _, day in dates}) == 1:
+        updates["completed_on"] = None
+    return intent.model_copy(update=updates)
+
+
 def _section_intents(command: str, dates: list[tuple[str, dt.date]]) -> list[TodoIntent]:
     headers = list(_SECTION_HEADER.finditer(command))
     if _UNDATED_HEADER.search(command) or (headers and headers[0].start() != 0):
@@ -204,7 +236,7 @@ def _model_intents(
             intent.target, intent.new_text,
         )):
             raise HTTPException(422, _TITLE_REQUIRED)
-    return intents
+    return [_bind_stated_dates(intent, command, dates) for intent in intents]
 
 
 def _date_for(dates: list[tuple[str, dt.date]], index: int | None) -> dt.date | None:
