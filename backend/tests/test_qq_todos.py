@@ -30,10 +30,10 @@ def _provider(draft, calls=None):
     return httpx.Client(transport=httpx.MockTransport(respond))
 
 
-def _run(app_client, command, draft, key="app:1", *, active=lambda: True):
+def _run(app_client, command, draft, key="app:1", *, active=lambda: True, now=NOW):
     sessions = create_session_factory(app_client.app.state.engine)
     with _provider(draft) as mimo:
-        return todo_reply(sessions, AI, mimo, command, key, active, now=NOW)
+        return todo_reply(sessions, AI, mimo, command, key, active, now=now)
 
 
 def test_qq_todos_dates_resolve_across_new_year():
@@ -122,6 +122,57 @@ def test_qq_todos_roll_back_when_listener_stops_and_limit_reply_size():
     pages = _run(client, "明天新增量窗户", add)
     assert all(len(page.encode()) <= MAX_BYTES for page in pages)
     assert len(client.get(week).json()) == 2
+
+
+def test_qq_records_explicit_done_and_mixed_batches_without_a_model():
+    client = _client()
+    now = dt.datetime(2026, 12, 31, 15, tzinfo=BEIJING)
+    day = "2026-12-31"
+    title = "重新协商好餐边柜岩板方案"
+    pages = _run(client, f"记录下今天已办：{title}", None, now=now)
+    assert f"已记录已办 · {title}" in pages[0] and f"已完成 · {title}" in pages[0]
+    (first,) = client.get(f"{URL}?start={day}").json()
+    assert first["done"] and dt.datetime.fromisoformat(first["completed_at"]) == now
+
+    pending = client.post(URL, json={"date": day, "text": "量窗户"}).json()
+    command = "今天已办：\n1、量窗户\n2、选灯；明天待办：验收、3.5平柜体报价"
+    pages = _run(client, command, None, "app:2", now=now)
+    assert "已处理 4 项待办" in pages[0]
+    assert all(value in "\n".join(pages) for value in (day, "2027-01-01", "未完成 · 验收"))
+    assert "已经处理过" in _run(client, command, None, "app:2", now=now)[0]
+    rows = {row["text"]: row for row in client.get(f"{URL}?start={day}").json()}
+    assert len(rows) == 5
+    assert rows["量窗户"]["done"] and rows["量窗户"]["id"] == pending["id"]
+    assert rows["选灯"]["done"] and rows["选灯"]["completed_at"]
+    assert not rows["验收"]["done"] and rows["验收"]["date"] == "2027-01-01"
+    assert "3.5平柜体报价" in rows
+
+
+def test_qq_batch_rolls_back_on_invalid_or_ambiguous_items():
+    client = _client()
+    week = f"{URL}?start=2026-12-24"
+    assert "不能晚于今天" in _run(client, "今天待办：选灯；明天已办：复尺", None)[0]
+    assert "每组事项都需要日期" in _run(client, "今天待办：选灯；已办：复尺", None)[0]
+    assert "重复" in _run(client, "今天待办：选灯；今天已办：选灯", None)[0]
+    assert client.get(week).json() == []
+    for _ in range(2):
+        assert client.post(URL, json={"date": "2026-12-24", "text": "复尺"}).status_code == 201
+    result = _run(client, "明天待办：选灯；今天已办：复尺", None)
+    assert "多条同名" in result[0]
+    assert len(client.get(week).json()) == 2
+    assert client.get("/api/v1/audit?target_table=weekly_todos").json() == []
+
+
+def test_qq_can_record_past_completed_todo_from_natural_language():
+    client = _client()
+    pages = _run(client, "帮我登记昨天已经办完的复尺", {
+        "action": "record_done", "plan": 1, "new_text": "复尺",
+    })
+    assert "已记录已办" in pages[0]
+    (row,) = client.get(f"{URL}?start=2026-12-23").json()
+    assert row["date"] == "2026-12-23" and row["done"]
+    completed_at = dt.datetime.fromisoformat(row["completed_at"]).astimezone(BEIJING)
+    assert completed_at == dt.datetime(2026, 12, 23, tzinfo=BEIJING)
 
 
 def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):

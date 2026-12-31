@@ -56,8 +56,8 @@ def create_todo(request: Request, user: User, body: NewTodo) -> TodoRow:
         return insert_todo(db, body)
 
 
-def insert_todo(db: Session, body: NewTodo) -> TodoRow:
-    row = WeeklyTodo(**body.model_dump())
+def insert_todo(db: Session, body: NewTodo, *, completed_at: dt.datetime | None = None) -> TodoRow:
+    row = WeeklyTodo(**body.model_dump(), done=completed_at is not None, completed_at=completed_at)
     db.add(row)
     db.flush()
     return TodoRow.model_validate(row, from_attributes=True)
