@@ -8,12 +8,12 @@ import logging
 import re
 from calendar import monthrange
 from collections.abc import Callable
-from typing import Literal
+from typing import Annotated, Literal
 from unicodedata import normalize
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -57,7 +57,8 @@ _PROMPT = (
     'action（add、record_done、edit、complete、reopen、clarify），plan（计划日期编号），'
     'target（原待办名称），new_text（新名称），move_to（新计划日期编号），'
     'completed_on（完成日期编号），reason（date、title、operation）。未用字段省略。'
-    '只用服务端列出的日期编号，不猜日期，不把待办名称里的日期当成计划。'
+    'plan、move_to、completed_on 使用服务端列出的整数编号，例如 1。'
+    '不要猜日期，也不要把待办名称里的日期当成计划。'
     'add 需要 plan 与 new_text；明确的安排如“明天要去量窗户”也属于新增。'
     '用户要求记录、补录已办，或直接汇报某日做完的事项，用 record_done，给 plan 与 new_text；'
     '如“帮我登记昨天已经办完的复尺”，它是已完成记录，不能用 add。'
@@ -76,14 +77,24 @@ _PROMPT = (
 )
 
 
+def _parse_date_index(value: object) -> object:
+    # MiMo 有时把日期编号写成 JSON 字符串，只接受与整数等价的编号。
+    if isinstance(value, str) and len(value) <= 3 and value.isascii() and value.isdecimal():
+        return int(value)
+    return value
+
+
+DateIndex = Annotated[int, BeforeValidator(_parse_date_index)]
+
+
 class TodoIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["add", "record_done", "edit", "complete", "reopen", "clarify"]
-    plan: int | None = None
+    plan: DateIndex | None = None
     target: TodoText | None = None
     new_text: TodoText | None = None
-    move_to: int | None = None
-    completed_on: int | None = None
+    move_to: DateIndex | None = None
+    completed_on: DateIndex | None = None
     reason: Literal["date", "title", "operation"] | None = None
 
 

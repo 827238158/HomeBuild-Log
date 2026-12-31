@@ -92,6 +92,9 @@ def test_qq_todos_reject_missing_dates_unverifiable_fields_and_ambiguous_targets
     assert "计划日期" in _run(client, "明天新增量窗户", {
         "action": "add", "plan": 2, "new_text": "量窗户",
     })[0]
+    assert "没有解析成功" in _run(client, "明天新增量窗户", {
+        "action": "add", "plan": "1.0", "new_text": "量窗户",
+    })[0]
     assert "完整的待办名称" in _run(client, "明天新增量窗户", {
         "action": "add", "plan": 1, "new_text": "未经要求的标题",
     })[0]
@@ -180,9 +183,9 @@ def test_qq_can_mix_completed_and_pending_todos_in_one_natural_message():
     client = _client()
     message = "记一下，今天复尺和选灯都做完了，明天还要验收和订门"
     pages = _run(client, message, [
-        {"action": "record_done", "plan": 1, "new_text": "复尺"},
+        {"action": "record_done", "plan": "1", "completed_on": "1", "new_text": "复尺"},
         {"action": "record_done", "plan": 1, "new_text": "选灯"},
-        {"action": "add", "plan": 2, "new_text": "验收"},
+        {"action": "add", "plan": "2", "new_text": "验收"},
         {"action": "add", "plan": 2, "new_text": "订门"},
     ])
     assert "已处理 4 项待办" in pages[0]
