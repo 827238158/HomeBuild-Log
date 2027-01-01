@@ -4,6 +4,7 @@
 
 | 日期 | 事项 | 摘要 |
 | --- | --- | --- |
+| 2027-01-01 | QQ 自然查询开关上线并为原群启用 | GitHub 应用提交 `919fdac54def` 已部署到 Ubuntu。同版 91 项后端回归、Ruff 和前端构建通过。真实 MiMo 以隔离数据纠正完成日期、接续查到空调款 ¥680.00，识别改账请求且隔离数据无写入。正式容器 HTTP、HTTPS、设置产物和 QQ 群网关通过，未发送实群测试消息。正式记录 190、账目 95、周待办 26、附件 0，SQLite revision 0025，完整性及外键正常。恢复点为 `deploy/.deployment-backups/local-data-pre-919fdac54def-20270101T054257Z.tar.gz`，已校验可读性及 SHA-256，配对旧镜像 `homebuild-log:46823a331d18`。 |
 | 2027-01-01 | QQ 待办和查账接续对话上线 | 应用版本 `46823a331d18` 已推 GitHub 并部署 Ubuntu。90 项后端回归和 Ruff 通过，真实 MiMo 用虚构数据验证跨日更新原待办、回答候选澄清和账目简称及同义词检索。切换前后正式记录 190、账目 95、周待办 26、附件 0，SQLite revision 保持 0025，完整性和外键正常，HTTP、HTTPS 健康。恢复点为 `deploy/.deployment-backups/local-data-pre-46823a331d18-20270101T042129Z.tar.gz`，已校验 SHA-256，配对旧镜像 `homebuild-log:584a02fa3c80`。 |
 | 2026-12-31 | 上线 QQ 自然问答与共享短期上下文 | GitHub `main` 发布应用提交 `584a02fa3c80`，Ubuntu 快进后构建并切换同标签镜像。旧镜像 `homebuild-log:233b78e3c5ea` 保留，`.last-upgrade` 配对 `deploy/.deployment-backups/local-data-pre-584a02fa3c80-20261231T103709Z.tar.gz`，已验证归档结构和 SHA-256。SQLite revision 保持 0025，完整性、外键、正式记录 184 条、账目 89 条、周待办 26 条、附件文件和条目均 0，切换前后一致。HTTP、HTTPS 和 QQ 网关通过，原群指令及推送已启用。线上 MiMo 以虚构数据通过元旦待办问答和跨月查账解析，未向群发送测试消息。 |
 | 2026-12-22 | 本机旧恢复资料清理 | 按小主确认，核对当前数据与运行引用后，删除 8 月的本地导出包、旧数据库备份与基线、临时权限恢复资料、试用副本和验收产物。Windows 运行库保留，Ubuntu 端未执行清理。 |
