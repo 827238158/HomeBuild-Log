@@ -144,9 +144,12 @@ def interpret_qq_ledger_question(
         '这些情况无需使用 unsupported_comparison。'
         '要按商家统计时 group_by 用 vendor，按月份统计用 month，单笔流水排序时保持 null。'
         '分组查询按金额汇总，不要给单笔 limit。'
+        '用户要求分组最少时 sort 用 amount_asc，分组最多时用 amount_desc，前 N 组可填写 limit。'
         '能按这两个维度分组时无需使用 unsupported_aggregation。'
         '结合此前问答理解指代，当前问题指定的范围优先。'
-        '档案名称和关键词须来自用户问过的话。指代不清且影响查询范围时，返回 clarify。'
+        '档案名保留用户使用的简称或俗称。如果用户选了刚才列出的一个档案，用该候选的原称。'
+        '关键词使用用户的原话，系统也会搜索账目备注和关联档案，必要时另做同义检索。'
+        '指代不清且影响查询范围时，返回 clarify。'
     ), question, QQLedgerDraft, history=history)
 
 

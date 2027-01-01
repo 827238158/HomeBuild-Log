@@ -138,7 +138,96 @@ def test_conversational_ledger_compares_local_effective_totals():
         answer = conversational_ledger_reply(
             create_session_factory(client.app.state.engine), AI, mimo, question, history=history,
         )
-    assert len(calls) == 2 and answer == "12月付了930元，11月付了625元。"
+    assert len(calls) == 2 and "12月付了930元，11月付了625元。" in answer
+    assert "2026-12-01 至 2026-12-31" in answer and "付款 ¥930.00" in answer
+    assert "2026-11-01 至 2026-11-30" in answer and "付款 ¥625.00" in answer
+    assert "第 1 组减第 2 组 · ¥305.00" in answer
+
+
+@pytest.mark.parametrize(("alias", "uses_model"), [("星海", False), ("卖龙头的那家", True)])
+def test_qq_resolves_archive_alias_and_retries_keywords_inside_original_scope(alias, uses_model):
+    client = _client()
+    record_context(client)
+    source_id = _source(client, "装修采购测试")
+    vendor = client.post("/api/v1/vendors", json={"name": "星海家居专卖店"}).json()
+    other = client.post("/api/v1/vendors", json={"name": "另一家卫浴店"}).json()
+    for day, vendor_id, amount in (
+        ("2026-12-20", vendor["id"], 68000),
+        ("2026-11-20", vendor["id"], 76000),
+        ("2026-12-21", other["id"], 64000),
+    ):
+        _record(client, source_id, {
+            "record_type": "ledger", "ledger_kind": "payment", "direction": "expense",
+            "title": f"{day}购置款", "description": "恒温花洒安装",
+            "status": "paid", "payment_kind": "other", "occurred_date": day,
+            "amount_minor": amount, "vendor_id": vendor_id,
+        })
+    query = f"12月{alias}的淋浴恒温龙头付了多少？"
+    calls = []
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        system = messages[0]["content"]
+        calls.append(system)
+        if len(calls) == 1:
+            draft = {"queries": [{"metric": "expense", "scope": {
+                "vendor_name": alias, "keyword": "淋浴恒温龙头",
+                "date_from": "2026-12-01", "date_to": "2026-12-31",
+            }}]}
+        elif "候选档案：" in system:
+            options = [candidate["name"] for candidate in
+                       json.loads(system.split("候选档案：", 1)[1])[0]["candidates"]]
+            draft = {"choices": [options.index("星海家居专卖店") + 1]}
+        elif "original_keyword" in system:
+            assert "2026-12-20购置款" in system
+            assert "2026-11-20购置款" not in system and "2026-12-21购置款" not in system
+            draft = {"keywords": [["恒温花洒"]]}
+        else:
+            assert '"expense_minor": 68000' in system
+            draft = {"answer": ""}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        reply = conversational_ledger_reply(
+            create_session_factory(client.app.state.engine), AI, mimo, query,
+        )
+    assert len(calls) == (4 if uses_model else 3)
+    assert "星海家居专卖店" in reply and "同义检索 恒温花洒" in reply and "付款 ¥680.00" in reply
+    assert "¥760.00" not in reply and "¥640.00" not in reply
+
+
+def test_qq_clarifies_an_ambiguous_archive_then_accepts_a_natural_choice():
+    client = _client()
+    source_id = _source(client, "柜子采购测试")
+    for name, amount in (("星海总店", 9000), ("星海分店", 6000)):
+        vendor = client.post("/api/v1/vendors", json={"name": name}).json()
+        _record(client, source_id, {
+            "record_type": "ledger", "ledger_kind": "payment", "direction": "expense",
+            "title": f"{name}柜子款", "amount_minor": amount, "vendor_id": vendor["id"],
+            "status": "paid", "payment_kind": "other", "occurred_date": "2026-12-01",
+        })
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        system, current = messages[0]["content"], messages[-1]["content"]
+        if "候选档案：" in system:
+            draft = {"choices": ["ambiguous"]}
+        elif "本轮查询结果：" in system:
+            draft = {"answer": ""}
+        else:
+            name = "星海分店" if current == "分店那家" else "星海"
+            draft = {"queries": [{"metric": "expense", "scope": {"vendor_name": name}}]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+
+    sessions = create_session_factory(client.app.state.engine)
+    question = "星海付了多少钱"
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        first = conversational_ledger_reply(sessions, AI, mimo, question)
+        assert "星海分店" in first and "星海总店" in first and "你指的是哪一个" in first
+        second = conversational_ledger_reply(
+            sessions, AI, mimo, "分店那家", history=((f"/查账 {question}", first),),
+        )
+    assert "星海分店" in second and "付款 ¥60.00" in second and "¥90.00" not in second
 
 
 @pytest.mark.parametrize("recipient_kind", ["group", "private"])
@@ -165,7 +254,8 @@ def test_qq_ledger_routes_to_bound_chat(tmp_path, monkeypatch, recipient_kind):
             assert not accepts_command("/查账其他")
             await handle(f" /查账  {question} ", "one")
             await handle(f" /查账  {question} ", "one")
-            await handle("/查账 上个月瓷砖付了多少？", "second")
+            assert accepts_command("上个月瓷砖付了多少？")
+            await handle("上个月瓷砖付了多少？", "second")
             await handle(" /查账 ", "total")
             await handle("/查账其他", "two")
             done.set()
@@ -206,7 +296,7 @@ def test_qq_history_is_shared_bounded_and_cleared_after_idle(tmp_path, monkeypat
         seen.append(history)
         return f"账本 {question}"
 
-    def todo(question, key, active, history):
+    def todo(question, key, active, history, pending, clarification_only):
         seen.append(history)
         return [f"待办 {question}"]
 

@@ -5,11 +5,12 @@ from dataclasses import replace
 from threading import Event
 
 import httpx
+import pytest
 
 from app import qq_bot_commands
 from app.core.config import AIConfig, AIProviderConfig
 from app.db import create_session_factory
-from app.qq_todos import _dates, todo_reply
+from app.qq_todos import TodoClarification, _dates, todo_reply
 from app.weekly_todo_push import BEIJING, MAX_BYTES
 from tests.test_weekly_todos import URL, _client
 
@@ -138,7 +139,7 @@ def test_qq_todos_reject_missing_dates_unverifiable_fields_and_ambiguous_targets
     for _ in range(2):
         assert client.post(URL, json={"date": "2026-12-24", "text": "量窗户"}).status_code == 201
     pages = _run(client, "今天完成了量窗户", {"action": "complete", "plan": 1, "target": "量窗户"})
-    assert "多条同名" in pages[0]
+    assert isinstance(pages, TodoClarification) and len(pages.plan.choices[0]) == 2
     rows = client.get(f"{URL}?start=2026-12-24").json()
     assert len(rows) == 2 and all(not row["done"] and row["version"] == 1 for row in rows)
 
@@ -212,6 +213,60 @@ def test_qq_can_record_past_completed_todo_from_natural_language():
     assert completed_at == dt.datetime(2026, 12, 23, tzinfo=BEIJING)
 
 
+@pytest.mark.parametrize("choice", [1, "ambiguous", "new", 99, "stale"])
+def test_qq_matches_completion_against_existing_titles(choice):
+    client = _client()
+    now = dt.datetime(2026, 12, 31, 19, 25, tzinfo=BEIJING)
+    week = f"{URL}?start=2026-12-31"
+    original = client.post(URL, json={"date": "2026-12-31", "text": "次卧美的空调安装。"}).json()
+    client.post(URL, json={"date": "2027-01-01", "text": "其他日期的空调"})
+    calls = []
+    title = "美的空调的安装"
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        calls.append(messages)
+        if len(calls) == 1:
+            result = {"items": [{"action": "record_done", "plan": 1, "new_text": title}]}
+        else:
+            payload = json.loads(messages[-1]["content"])
+            task = payload["tasks"][0]
+            assert task["target"] == title
+            candidates = payload["candidate_sets"][str(task["candidate_set"])]
+            assert [item["title"] for item in candidates] == [original["text"]]
+            if choice == "stale":
+                changed = client.patch(f"{URL}/{original['id']}", json={
+                    "version": original["version"], "text": "修改后的空调安排",
+                })
+                assert changed.status_code == 200
+            result = {"matches": [1 if choice == "stale" else choice]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+
+    sessions = create_session_factory(client.app.state.engine)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        pages = todo_reply(
+            sessions, AI, mimo, f"完成了今天计划的{title}", "app:match", lambda: True, now=now,
+        )
+    assert len(calls) == 2
+    same_day = [row for row in client.get(week).json() if row["date"] == "2026-12-31"]
+    if choice == 1:
+        (row,) = same_day
+        assert row["id"] == original["id"] and row["text"] == original["text"] and row["done"]
+        assert "已完成原待办" in pages[0]
+    elif choice == "new":
+        assert {row["text"]: row["done"] for row in same_day} == {
+            original["text"]: False, title: True,
+        }
+    elif choice == "stale":
+        (row,) = same_day
+        assert row["id"] == original["id"] and not row["done"]
+        assert row["text"] == "修改后的空调安排"
+        assert "清单刚发生变化" in pages[0]
+    else:
+        assert same_day == [original]
+        assert ("整项" if choice == "ambiguous" else "编号无效") in pages[0]
+
+
 def test_qq_can_mix_completed_and_pending_todos_in_one_natural_message():
     client = _client()
     message = "记一下，今天复尺和选灯都做完了，明天还要验收和订门"
@@ -230,8 +285,75 @@ def test_qq_can_mix_completed_and_pending_todos_in_one_natural_message():
         {"action": "record_done", "plan": 1, "new_text": "复测"},
         {"action": "add", "new_text": "安排上门"},
     ], "app:2")
-    assert "请加上计划日期" in missing[0]
+    assert isinstance(missing, TodoClarification)
+    assert "计划安排在哪天" in missing.pages[0]
     assert len(client.get(f"{URL}?start=2026-12-24").json()) == 4
+
+
+def test_qq_cross_day_completion_chooses_original_after_room_reply():
+    client = _client()
+    week = f"{URL}?start=2026-12-23"
+    bedroom = client.post(URL, json={"date": "2026-12-23", "text": "次卧冷气机安装。"}).json()
+    main_room = client.post(URL, json={"date": "2026-12-24", "text": "主卧空调安装"}).json()
+    calls = []
+
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        calls.append(messages)
+        if len(calls) == 1:
+            result = {"items": [{
+                "action": "record_done", "new_text": "空调安装", "completed_on": 1,
+            }]}
+        elif len(calls) == 2:
+            payload = json.loads(messages[-1]["content"])
+            candidates = payload["candidate_sets"][str(payload["tasks"][0]["candidate_set"])]
+            assert {row["plan_date"] for row in candidates} == {"2026-12-23", "2026-12-24"}
+            result = {"matches": [[row["number"] for row in candidates]]}
+        else:
+            assert messages[-1]["content"] == "次卧"
+            candidates = json.loads(messages[0]["content"].split("\n候选：", 1)[1])
+            result = {"choice": next(row["number"] for row in candidates if "次卧" in row["title"])}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+
+    sessions = create_session_factory(client.app.state.engine)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        first = todo_reply(
+            sessions, AI, mimo, "今天完成了空调安装", "1", lambda: True, now=NOW,
+        )
+        assert isinstance(first, TodoClarification)
+        assert all(title in first.pages[0] for title in ("次卧冷气机安装", "主卧空调安装"))
+        assert client.get(week).json() == [bedroom, main_room]
+        second = todo_reply(
+            sessions, AI, mimo, "次卧", "2", lambda: True, now=NOW,
+            pending=first.plan, clarification_only=True,
+        )
+    assert isinstance(second, list) and "已完成原待办" in second[0]
+    updated, unchanged = client.get(week).json()
+    assert unchanged == main_room and updated["id"] == bedroom["id"] and updated["done"]
+    assert updated["date"] == "2026-12-23"
+    completed = dt.datetime.fromisoformat(updated["completed_at"]).astimezone(BEIJING)
+    assert completed.date() == NOW.date()
+
+
+def test_qq_new_todo_accepts_date_in_followup():
+    client = _client()
+    sessions = create_session_factory(client.app.state.engine)
+    first = _run(client, "帮我记下买窗帘", {"action": "add", "new_text": "买窗帘"})
+    assert isinstance(first, TodoClarification)
+
+    def respond(_):
+        return httpx.Response(200, json={"choices": [{
+            "message": {"content": '{"choice":"2026-12-25"}'},
+        }]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
+        second = todo_reply(
+            sessions, AI, mimo, "明天", "date-answer", lambda: True,
+            now=NOW, pending=first.plan, clarification_only=True,
+        )
+    assert isinstance(second, list) and "已新增待办 · 买窗帘" in second[0]
+    (row,) = client.get(f"{URL}?start=2026-12-25").json()
+    assert row["date"] == "2026-12-25"
 
 
 def test_qq_todo_answers_from_actual_completion_records_and_never_writes():
@@ -292,6 +414,9 @@ def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):
         await handle("/代办 明天新增量窗户", "written")
         await handle("/待办 明天新增量窗户", "written")
         await handle("/待办", "query")
+        await handle("/待办 记下买窗帘", "date-question")
+        assert accepts_command("明天")
+        await handle("明天", "date-answer")
         done.set()
         await asyncio.Event().wait()
 
@@ -301,12 +426,28 @@ def test_app_only_routes_todo_writes_from_the_slash_command(monkeypatch):
     monkeypatch.setattr(qq_bot_commands, "listen_commands", listen)
     monkeypatch.setattr(qq_bot_commands, "send_reply", send_reply)
     monkeypatch.setattr(state.secrets, "get_ai_config", lambda: AI)
-    with _provider({"action": "add", "plan": 1, "new_text": "量窗户"}, calls) as mimo:
+    def respond(request):
+        messages = json.loads(request.content)["messages"]
+        calls.append(messages)
+        match messages[-1]["content"]:
+            case "明天新增量窗户":
+                result = {"items": [{"action": "add", "plan": 1, "new_text": "量窗户"}]}
+            case "记下买窗帘":
+                result = {"items": [{"action": "add", "new_text": "买窗帘"}]}
+            case "明天":
+                result = {"choice": "2027-01-15"}
+            case _:
+                raise AssertionError("Unexpected model request")
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as mimo:
         monkeypatch.setattr(state, "ai_http_client", mimo)
         assert client.put("/api/v1/qq-bot/commands", json={"enabled": True}).status_code == 200
         assert done.wait(5)
         assert client.put("/api/v1/qq-bot/commands", json={"enabled": False}).status_code == 200
-    assert [args[-1] for _, args in replies] == ["written", "query"]
-    assert len(calls) == 1 and calls[0][1] == {"role": "user", "content": "明天新增量窗户"}
+    assert [args[-1] for _, args in replies] == ["written", "query", "date-question", "date-answer"]
+    assert len(calls) == 3 and calls[0][1] == {"role": "user", "content": "明天新增量窗户"}
     assert "已新增待办" in replies[0][0][0]
     assert "量窗户" in replies[1][0][0]
+    assert "安排在哪天" in replies[2][0][0]
+    assert "已新增待办 · 买窗帘" in replies[3][0][0]

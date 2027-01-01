@@ -36,7 +36,7 @@ from app.health import HealthChecker, RuntimeHealthChecker
 from app.qq_bot_store import STATE_FILENAME, BotStore
 from app.qq_conversation import History
 from app.qq_ledger import conversational_ledger_reply
-from app.qq_todos import todo_reply
+from app.qq_todos import TodoChangePlan, TodoClarification, todo_reply
 
 # 无需认证即可访问的路径前缀
 _PUBLIC_PREFIXES = ("/api/v1/health", "/api/v1/auth", "/openapi.json", "/docs", "/redoc")
@@ -138,10 +138,12 @@ def create_app(
 
         def change_weekly_todo(
             command: str, request_key: str, active: Callable[[], bool], history: History,
-        ) -> list[str]:
+            pending: TodoChangePlan | None, clarification_only: bool,
+        ) -> list[str] | TodoClarification:
             return todo_reply(
                 session_factory, secrets_config.get_ai_config(), app.state.ai_http_client,
-                command, request_key, active, history=history,
+                command, request_key, active, history=history, pending=pending,
+                clarification_only=clarification_only,
             )
 
         bot = BotService(

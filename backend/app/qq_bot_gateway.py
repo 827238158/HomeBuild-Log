@@ -156,7 +156,7 @@ async def listen_commands(
         if (
             not messages.full()
             and isinstance(msg_id, str) and msg_id.strip()
-            and message[1].startswith("/") and accepts_command(message[1])
+            and accepts_command(message[1])
         ):
             messages.put_nowait((message[1], msg_id))
 

@@ -13,10 +13,14 @@ from app.qq_bot_client import PageError, send_reply
 from app.qq_bot_gateway import listen_commands
 from app.qq_bot_store import BotConfig, BotStore
 from app.qq_conversation import History
+from app.qq_todos import TodoChangePlan, TodoClarification
 from app.weekly_todo_push import BEIJING, read_lists, render_pages
 
 LOG = logging.getLogger("uvicorn.error.qq_bot_commands")
-TodoReply = Callable[[str, str, Callable[[], bool], History], list[str]]
+TodoReply = Callable[
+    [str, str, Callable[[], bool], History, TodoChangePlan | None, bool],
+    list[str] | TodoClarification,
+]
 LedgerReply = Callable[[str, History], str]
 _TODO_COMMANDS = {"/待办", "/代办"}
 _HISTORY_IDLE_SECONDS = 15 * 60
@@ -61,12 +65,18 @@ class CommandListener:
         loop = asyncio.get_running_loop()
         turns: deque[tuple[str, str]] = deque(maxlen=_HISTORY_LIMIT)
         expiry: asyncio.TimerHandle | None = None
+        pending: TodoChangePlan | None = None
+
+        def clear_history():
+            nonlocal pending
+            turns.clear()
+            pending = None
 
         def refresh_history_timeout():
             nonlocal expiry
             if expiry is not None:
                 expiry.cancel()
-            expiry = loop.call_later(_HISTORY_IDLE_SECONDS, turns.clear)
+            expiry = loop.call_later(_HISTORY_IDLE_SECONDS, clear_history)
 
         def accepts_command(text: str) -> bool:
             parts = text.split(maxsplit=1)
@@ -74,6 +84,8 @@ class CommandListener:
                 text in COMMANDS
                 or (parts[:1] == ["/查账"] and self.ledger_reply is not None)
                 or (len(parts) == 2 and parts[0] in _TODO_COMMANDS and self.todo_reply is not None)
+                or bool((pending or turns) and parts and not text.startswith("/") and expiry
+                        and loop.time() < expiry.when())
             )
 
         def active() -> bool:
@@ -85,20 +97,27 @@ class CommandListener:
             ) == (config.app_id, config.app_secret, config.recipient_kind, config.recipient))
 
         async def handle(text: str, msg_id: str):
+            nonlocal pending
             text = text.strip()
             if not msg_id or not accepts_command(text):
                 return
             args = text.split(maxsplit=1)
             handler = COMMANDS.get(text)
-            command = "/待办" if args[0] in _TODO_COMMANDS else args[0]
-            question = args[1] if len(args) == 2 else ""
+            followup = not text.startswith("/")
+            if followup:
+                previous = turns[-1][0].split(maxsplit=1)[0] if turns else "/待办"
+                command = "/待办" if pending or previous in _TODO_COMMANDS else previous
+                question = text
+            else:
+                command = "/待办" if args[0] in _TODO_COMMANDS else args[0]
+                question = args[1] if len(args) == 2 else ""
             key = (config.app_id, msg_id)
             if key in self.recent:
                 return
             self.recent.append(key)
             try:
                 if expiry is not None and loop.time() >= expiry.when():
-                    turns.clear()
+                    clear_history()
                 history = tuple(turns)
                 if history:
                     refresh_history_timeout()
@@ -107,9 +126,12 @@ class CommandListener:
                         handler, self.database, dt.datetime.now(BEIJING),
                     )
                 elif command == "/待办" and self.todo_reply is not None:
-                    pages = await asyncio.to_thread(
+                    result = await asyncio.to_thread(
                         self.todo_reply, question, f"{config.app_id}:{msg_id}", active, history,
+                        pending, followup,
                     )
+                    pending = result.plan if isinstance(result, TodoClarification) else None
+                    pages = result.pages if isinstance(result, TodoClarification) else result
                 elif self.ledger_reply is not None:
                     pages = [await asyncio.to_thread(self.ledger_reply, question, history)]
                 else:
@@ -125,9 +147,10 @@ class CommandListener:
                     config.recipient_kind, config.recipient, msg_id,
                 )
                 # 同一绑定会话共用最近的问答，收到有效指令或发送回复后重新计时。
-                turns.append((text[:650], pages[0][:650]))
+                history_text = f"{command} {text}" if followup else text
+                turns.append((history_text[:650], pages[0][:650]))
                 refresh_history_timeout()
-                LOG.info("QQ 指令回复已受理，指令 %s，会话类型 %s", args[0], config.recipient_kind)
+                LOG.info("QQ 指令回复已受理，指令 %s，会话类型 %s", command, config.recipient_kind)
             except PageError as exc:
                 LOG.warning("QQ 指令回复失败：%s", exc)
             except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:

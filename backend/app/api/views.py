@@ -208,6 +208,17 @@ def timeline(
         db.close()
 
 
+def _ledger_search_fields(entry: dict[str, Any]) -> tuple[str, ...]:
+    return (
+        entry["title"],
+        entry.get("description") or "",
+        (entry.get("vendor") or {}).get("name", ""),
+        (entry.get("stage") or {}).get("name", ""),
+        *(space["name"] for space in entry.get("spaces", ())),
+        *(material["name"] for material in entry.get("materials", ())),
+    )
+
+
 def _ledger_entries(
     db: Session,
     *,
@@ -217,12 +228,23 @@ def _ledger_entries(
     date_from: date | None = None,
     date_to: date | None = None,
     keyword: str | None = None,
+    expanded_keywords: tuple[str, ...] | None = None,
     amount_min_minor: int | None = None,
     amount_max_minor: int | None = None,
     sort: LedgerSort = "date_desc",
 ) -> list[dict[str, Any]]:
     records = list_project_records(db, record_type="ledger")
-    keyword_key = _archive_text(keyword)
+    keywords = (keyword,) if expanded_keywords is None else expanded_keywords
+    search_terms = tuple(filter(None, map(_archive_text, keywords)))
+
+    def matches_keyword(entry: dict[str, Any]) -> bool:
+        if not search_terms:
+            return True
+        values = (
+            _ledger_search_fields(entry) if expanded_keywords is not None else (entry["title"],)
+        )
+        return any(term in _archive_text(value) for value in values for term in search_terms)
+
     selected = [
         entry
         for entry in serialize_records(db, records).values()
@@ -234,7 +256,7 @@ def _ledger_entries(
             date_to=date_to,
         )
         and (not vendor_id or entry.get("vendor_id") == vendor_id)
-        and (not keyword_key or keyword_key in _archive_text(entry["title"]))
+        and matches_keyword(entry)
         and (
             amount_min_minor is None
             or int(entry.get("amount_minor") or 0) >= amount_min_minor
@@ -273,19 +295,26 @@ def _ledger_entries(
     )
 
 
-def _ledger_scope_filters(db: Session, question: str, scope: LedgerQueryScope) -> dict[str, str]:
-    filters = {}
+LEDGER_ARCHIVES = (
+    ("vendor_name", Vendor, "vendor_id", "商家"),
+    ("space_name", Space, "space_id", "空间"),
+    ("stage_name", ProjectStage, "stage_id", "装修阶段"),
+)
+
+
+def _validate_ledger_terms(question: str, scope: LedgerQueryScope) -> None:
     question_key = _archive_text(question)
     if any(
         value and _archive_text(value) not in question_key
         for value in (scope.vendor_name, scope.space_name, scope.stage_name, scope.keyword)
     ):
         raise HTTPException(422, "有查询条件无法从原问题确认，请用档案名称或账目标题再问一次。")
-    for field, model, key, label in (
-        ("vendor_name", Vendor, "vendor_id", "商家"),
-        ("space_name", Space, "space_id", "空间"),
-        ("stage_name", ProjectStage, "stage_id", "装修阶段"),
-    ):
+
+
+def _ledger_scope_filters(db: Session, question: str, scope: LedgerQueryScope) -> dict[str, str]:
+    _validate_ledger_terms(question, scope)
+    filters = {}
+    for field, model, key, label in LEDGER_ARCHIVES:
         name = getattr(scope, field)
         if name is None:
             continue
@@ -323,7 +352,11 @@ def run_ledger_query(
         return execute_ledger_query(db, question, draft)
 
 
-def execute_ledger_query(db: Session, question: str, draft: LedgerQueryDraft) -> dict[str, Any]:
+def execute_ledger_query(
+    db: Session, question: str, draft: LedgerQueryDraft, *,
+    resolved_filters: dict[str, str] | None = None,
+    expanded_keywords: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     scope = draft.scope
     if draft.metric == "clarify":
         raise HTTPException(422, clarify_message(draft.clarify_reason))
@@ -336,12 +369,15 @@ def execute_ledger_query(db: Session, question: str, draft: LedgerQueryDraft) ->
     ):
         raise HTTPException(422, "查账的金额下限高于上限，请核对后重试。")
 
-    filters = _ledger_scope_filters(db, question, scope)
+    filters = resolved_filters
+    if filters is None:
+        filters = _ledger_scope_filters(db, question, scope)
     entries = _ledger_entries(
         db,
         date_from=scope.date_from,
         date_to=scope.date_to,
         keyword=scope.keyword,
+        expanded_keywords=expanded_keywords,
         amount_min_minor=scope.amount_min_minor,
         amount_max_minor=scope.amount_max_minor,
         sort=draft.sort,
