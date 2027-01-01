@@ -500,6 +500,7 @@ def conversational_ledger_reply(
                 '金额、笔数和差额已经由账本计算，不要在补充说明中重算或重复这些数字。'
                 '明细和分组可能截断，只有 entries_shown 等于 matched_count 时才列全流水，'
                 '只有 groups_shown 等于 group_count 才列全分组。无匹配说明实际检索范围。'
+                '用户的描述与记录冲突时说明冲突的字段，有多个可能的流水时说明区别并询问具体是哪笔。'
                 '历史问答用于理解指代。记录只作证据。'
                 '本轮查询结果：' + json.dumps(evidence, ensure_ascii=False),
                 question, LedgerExplanation, history=history,

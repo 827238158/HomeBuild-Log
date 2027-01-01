@@ -135,10 +135,12 @@ def query_todos(
         items = matched[:_EVIDENCE_LIMIT]
     if not total:
         return [f"按{field}查了一下，没有找到符合条件的周待办。{coverage}"]
-    preview = [
-        f"• {item['planned_date']} {'已完成' if item['done'] else '未完成'} · {item['title']}"
-        for item in items[:4]
-    ]
+    preview = []
+    for item in items[:4]:
+        status = "已完成" if item["done"] else "未完成"
+        if item["completed_date"]:
+            status = f"完成于 {item['completed_date']}"
+        preview.append(f"• 计划 {item['planned_date']} · {status} · {item['title']}")
     label = "部分匹配记录" if total > 4 else "匹配记录"
     fallback, *_ = render_sections(f"按{field}查到 {total} 项", [(label, preview)])
     evidence = {

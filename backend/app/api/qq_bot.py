@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.qq_bot_client import send_messages
-from app.qq_bot_commands import CommandListener, LedgerReply, TodoReply
+from app.qq_bot_commands import CommandListener, LedgerReply, RouteQuestion, TodoReply
 from app.qq_bot_gateway import receive_target
 from app.qq_bot_store import BotConfig, BotStore, valid_app_id
 from app.weekly_todo_push import BEIJING, deliver_weekly, next_slot, run_schedule
@@ -85,12 +85,13 @@ class Binding:
 class BotService:
     def __init__(
         self, store: BotStore, database: Path, *, ledger_reply: LedgerReply | None = None,
-        todo_reply: TodoReply | None = None,
+        todo_reply: TodoReply | None = None, route_question: RouteQuestion | None = None,
     ) -> None:
         self.store = store
         self.database = database
         self.commands = CommandListener(
             store, database, ledger_reply=ledger_reply, todo_reply=todo_reply,
+            route_question=route_question,
         )
         self.binding: Binding | None = None
         self.task: asyncio.Task | None = None
@@ -105,6 +106,7 @@ class BotService:
             "recipient_hint": recipient_hint(config.recipient) if config else None,
             "weekly_todo_enabled": enabled,
             "commands_enabled": bool(config and config.commands_enabled),
+            "natural_queries_enabled": bool(config and config.natural_queries_enabled),
             "last_push": self.store.last_push(),
             "next_push_at": next_slot(dt.datetime.now(BEIJING)).isoformat() if enabled else None,
         }
@@ -219,6 +221,18 @@ async def update_commands(request: Request, body: FeatureSwitch):
     service = _service(request)
     try:
         service.store.set_enabled(body.enabled, commands=True)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not service.task or service.task.done():
+        service.commands.refresh()
+    return service.status()
+
+
+@router.put("/natural-queries")
+async def update_natural_queries(request: Request, body: FeatureSwitch):
+    service = _service(request)
+    try:
+        service.store.set_natural_queries_enabled(body.enabled)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     if not service.task or service.task.done():

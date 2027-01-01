@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.ai_adapter import ai_failure, request_mimo_json
 from app.core.config import AIConfig
-from app.qq_conversation import History, request_draft
+from app.qq_conversation import MANUAL_LEDGER, History, request_draft
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 QUESTION_MAX_LENGTH = 300
@@ -23,6 +23,7 @@ ClarifyReason = Literal[
     "unsupported_aggregation",
     "unsupported_balance",
     "unsupported_other",
+    "mutation_requested",
 ]
 QueryLimit = Annotated[int, Field(ge=1, le=100)]
 ScopeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -51,6 +52,7 @@ CLARIFY_MESSAGES: dict[str, str] = {
         "这个问题目前还不能准确查询。可以换成日期、商家、空间、阶段、标题关键词、金额范围、"
         "排序或前 N 笔来问，例如「低于20元的账单」。"
     ),
+    "mutation_requested": MANUAL_LEDGER,
 }
 
 
@@ -147,6 +149,9 @@ def interpret_qq_ledger_question(
         '用户要求分组最少时 sort 用 amount_asc，分组最多时用 amount_desc，前 N 组可填写 limit。'
         '能按这两个维度分组时无需使用 unsupported_aggregation。'
         '结合此前问答理解指代，当前问题指定的范围优先。'
+        '仅处理装修账本部分。要求新增、修改或删除账目时，返回 metric=clarify、scope={}、'
+        'clarify_reason=mutation_requested。核对“这笔是不是1200元”时，按对象、日期、备注等先查出实际流水，'
+        '不把待核实的金额直接用作过滤条件。只有要求筛选指定金额时才使用金额范围。'
         '档案名保留用户使用的简称或俗称。如果用户选了刚才列出的一个档案，用该候选的原称。'
         '关键词使用用户的原话，系统也会搜索账目备注和关联档案，必要时另做同义检索。'
         '指代不清且影响查询范围时，返回 clarify。'

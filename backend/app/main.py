@@ -34,7 +34,7 @@ from app.core.paths import PROJECT_ROOT, StoragePaths, ensure_storage_directorie
 from app.db import create_database_engine, create_session_factory
 from app.health import HealthChecker, RuntimeHealthChecker
 from app.qq_bot_store import STATE_FILENAME, BotStore
-from app.qq_conversation import History
+from app.qq_conversation import History, QuestionRoute, route_question
 from app.qq_ledger import conversational_ledger_reply
 from app.qq_todos import TodoChangePlan, TodoClarification, todo_reply
 
@@ -130,6 +130,11 @@ def create_app(
         bot_store.initialize()
         session_factory = create_session_factory(engine)
 
+        def route_qq_question(question: str, history: History) -> QuestionRoute:
+            return route_question(
+                secrets_config.get_ai_config(), app.state.ai_http_client, question, history,
+            )
+
         def lookup_ledger(question: str, history: History) -> str:
             return conversational_ledger_reply(
                 session_factory, secrets_config.get_ai_config(), app.state.ai_http_client, question,
@@ -150,6 +155,7 @@ def create_app(
             bot_store, paths.database_file,
             ledger_reply=lookup_ledger,
             todo_reply=change_weekly_todo,
+            route_question=route_qq_question,
         )
         app.state.qq_bot = bot
         bot.commands.refresh()

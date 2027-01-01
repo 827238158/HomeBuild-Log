@@ -62,6 +62,7 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
         _login(client, password)
         assert client.put(PREFIX + "/commands", json={"enabled": True}).status_code == 409
         assert client.put(PREFIX + "/weekly-todo", json={"enabled": True}).status_code == 409
+        assert client.put(PREFIX + "/natural-queries", json={"enabled": True}).status_code == 409
         credentials = {"app_id": "1001", "app_secret": "test-secret"}
         assert "test-secret" not in client.put(PREFIX + "/credentials", json=credentials).text
         invalid = client.put(PREFIX + "/credentials", json={
@@ -88,20 +89,26 @@ def test_bind_confirm_send_and_persist(tmp_path, monkeypatch):
                                                              "group", "GROUP123LAST01"))]
         switched = client.put(PREFIX + "/weekly-todo", json={"enabled": True}).json()
         assert switched["weekly_todo_enabled"] and switched["next_push_at"]
-        assert not switched["commands_enabled"]
+        assert not switched["commands_enabled"] and not switched["natural_queries_enabled"]
+        assert client.put(PREFIX + "/natural-queries", json={"enabled": True}).status_code == 409
         assert client.put(PREFIX + "/commands", json={"enabled": True}).json()["commands_enabled"]
+        natural = client.put(PREFIX + "/natural-queries", json={"enabled": True}).json()
+        assert natural["natural_queries_enabled"] and natural["commands_enabled"]
 
     with TestClient(create_app(storage_paths=paths, secrets=secrets)) as client:
         _login(client, password)
-        assert client.get(PREFIX).json()["weekly_todo_enabled"]
-        assert client.get(PREFIX).json()["commands_enabled"]
-        assert listening == ["GROUP123LAST01"] * 2
+        saved = client.get(PREFIX).json()
+        assert saved["weekly_todo_enabled"] and saved["commands_enabled"]
+        assert saved["natural_queries_enabled"]
+        assert listening == ["GROUP123LAST01"] * 3
         disabled = client.put(PREFIX + "/commands", json={"enabled": False}).json()
         assert disabled["weekly_todo_enabled"] and not disabled["commands_enabled"]
+        assert disabled["natural_queries_enabled"]
         changed = client.put(PREFIX + "/credentials", json={
             "app_id": "1002", "app_secret": "another-secret",
         }).json()
         assert not changed["weekly_todo_enabled"] and changed["recipient_kind"] is None
+        assert not changed["natural_queries_enabled"]
 
 
 def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
@@ -112,6 +119,7 @@ def test_commands_upgrade_and_reply(tmp_path, monkeypatch):
         db.execute("INSERT INTO bot VALUES(1, '1001', 'secret', 'private', 'user', 1)")
     store.initialize()
     assert store.read().enabled and not store.read().commands_enabled
+    assert not store.read().natural_queries_enabled
     store.set_enabled(True, commands=True)
     store.set_enabled(False)
     database = tmp_path / "todos.db"
@@ -240,12 +248,15 @@ def test_rebinding_resets_permissions_only_when_target_changes(tmp_path):
     store.set_recipient(config, "group", "old")
     store.set_enabled(True)
     store.set_enabled(True, commands=True)
+    store.set_natural_queries_enabled(True)
     store.set_recipient(config, "group", "old")
     assert store.read().enabled and store.read().commands_enabled
+    assert store.read().natural_queries_enabled
     slot = dt.datetime.now(BEIJING)
     assert store.claim_weekly(slot)
     store.set_recipient(config, "group", "new")
     assert not store.read().enabled and not store.read().commands_enabled
+    assert not store.read().natural_queries_enabled
     assert not store.last_push()
     store.set_enabled(True)
     assert not store.claim_weekly(slot)

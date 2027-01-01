@@ -21,6 +21,7 @@ class BotConfig:
     recipient: str | None = None
     enabled: bool = False
     commands_enabled: bool = False
+    natural_queries_enabled: bool = False
 
 
 def valid_app_id(value: str) -> bool:
@@ -42,9 +43,14 @@ class BotStore:
                 "app_secret TEXT NOT NULL, recipient_kind TEXT, recipient TEXT, "
                 "enabled INTEGER NOT NULL DEFAULT 0)"
             )
-            # 旧版配置原地补列，升级后默认关闭监听。
-            if "commands_enabled" not in {row[1] for row in db.execute("PRAGMA table_info(bot)")}:
+            # 原地升级旧版配置，新功能由用户单独开启。
+            columns = {row[1] for row in db.execute("PRAGMA table_info(bot)")}
+            if "commands_enabled" not in columns:
                 db.execute("ALTER TABLE bot ADD COLUMN commands_enabled INTEGER NOT NULL DEFAULT 0")
+            if "natural_queries_enabled" not in columns:
+                db.execute(
+                    "ALTER TABLE bot ADD COLUMN natural_queries_enabled INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute("CREATE TABLE IF NOT EXISTS attempts (slot TEXT PRIMARY KEY)")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS weekly_result (slot TEXT PRIMARY KEY, detail TEXT)"
@@ -60,10 +66,11 @@ class BotStore:
     @staticmethod
     def _read(db: sqlite3.Connection) -> BotConfig | None:
         row = db.execute(
-            "SELECT app_id, app_secret, recipient_kind, recipient, enabled, commands_enabled "
+            "SELECT app_id, app_secret, recipient_kind, recipient, "
+            "enabled, commands_enabled, natural_queries_enabled "
             "FROM bot WHERE id = 1"
         ).fetchone()
-        return BotConfig(*row[:4], bool(row[4]), bool(row[5])) if row else None
+        return BotConfig(*row[:4], bool(row[4]), bool(row[5]), bool(row[6])) if row else None
 
     def read(self) -> BotConfig | None:
         with self._transaction(write=False) as db:
@@ -98,7 +105,7 @@ class BotStore:
                 return
             db.execute(
                 "UPDATE bot SET recipient_kind = ?, recipient = ?, "
-                "enabled = 0, commands_enabled = 0 WHERE id = 1",
+                "enabled = 0, commands_enabled = 0, natural_queries_enabled = 0 WHERE id = 1",
                 (kind, recipient),
             )
             db.execute("DELETE FROM weekly_result")
@@ -115,6 +122,16 @@ class BotStore:
                 raise ValueError("请先绑定 QQ 接收目标。")
             column = "commands_enabled" if commands else "enabled"
             db.execute(f"UPDATE bot SET {column} = ? WHERE id = 1", (enabled,))
+
+    def set_natural_queries_enabled(self, enabled: bool) -> None:
+        with self._transaction() as db:
+            current = self._read(db)
+            if enabled:
+                if current is None or not current.recipient:
+                    raise ValueError("请先绑定 QQ 接收目标。")
+                if not current.commands_enabled:
+                    raise ValueError("请先开启 QQ 指令。")
+            db.execute("UPDATE bot SET natural_queries_enabled = ? WHERE id = 1", (enabled,))
 
     def claim_weekly(self, slot: dt.datetime) -> BotConfig | None:
         with self._transaction() as db:

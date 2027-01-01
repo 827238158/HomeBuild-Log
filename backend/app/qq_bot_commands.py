@@ -9,10 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 
+from fastapi import HTTPException
+
 from app.qq_bot_client import PageError, send_reply
 from app.qq_bot_gateway import listen_commands
 from app.qq_bot_store import BotConfig, BotStore
-from app.qq_conversation import History
+from app.qq_conversation import MANUAL_LEDGER, MANUAL_TODO, History, QuestionRoute
 from app.qq_todos import TodoChangePlan, TodoClarification
 from app.weekly_todo_push import BEIJING, read_lists, render_pages
 
@@ -22,7 +24,10 @@ TodoReply = Callable[
     list[str] | TodoClarification,
 ]
 LedgerReply = Callable[[str, History], str]
+RouteQuestion = Callable[[str, History], QuestionRoute]
 _TODO_COMMANDS = {"/待办", "/代办"}
+_NATURAL_LOOKUPS = {"todo": ("/待办",), "ledger": ("/查账",), "both": ("/待办", "/查账")}
+_MANUAL_REPLIES = {"manual_todo": MANUAL_TODO, "manual_ledger": MANUAL_LEDGER}
 _HISTORY_IDLE_SECONDS = 15 * 60
 _HISTORY_LIMIT = 8
 
@@ -39,12 +44,13 @@ COMMANDS: dict[str, Callable[[Path, dt.datetime], list[str]]] = {
 class CommandListener:
     def __init__(
         self, store: BotStore, database: Path, *, ledger_reply: LedgerReply | None = None,
-        todo_reply: TodoReply | None = None,
+        todo_reply: TodoReply | None = None, route_question: RouteQuestion | None = None,
     ):
         self.store = store
         self.database = database
         self.ledger_reply = ledger_reply
         self.todo_reply = todo_reply
+        self.route_question = route_question
         self.task: asyncio.Task | None = None
         self.stopped = Event()
         self.recent: deque[tuple[str, str]] = deque(maxlen=512)
@@ -66,6 +72,7 @@ class CommandListener:
         turns: deque[tuple[str, str]] = deque(maxlen=_HISTORY_LIMIT)
         expiry: asyncio.TimerHandle | None = None
         pending: TodoChangePlan | None = None
+        route_question = self.route_question if config.natural_queries_enabled else None
 
         def clear_history():
             nonlocal pending
@@ -80,12 +87,12 @@ class CommandListener:
 
         def accepts_command(text: str) -> bool:
             parts = text.split(maxsplit=1)
+            ongoing = (pending or turns) and expiry and loop.time() < expiry.when()
             return (
                 text in COMMANDS
                 or (parts[:1] == ["/查账"] and self.ledger_reply is not None)
                 or (len(parts) == 2 and parts[0] in _TODO_COMMANDS and self.todo_reply is not None)
-                or bool((pending or turns) and parts and not text.startswith("/") and expiry
-                        and loop.time() < expiry.when())
+                or bool(parts and not text.startswith("/") and (route_question or ongoing))
             )
 
         def active() -> bool:
@@ -93,8 +100,12 @@ class CommandListener:
                 return False
             current = self.store.read()
             return bool(current and current.commands_enabled and (
-                current.app_id, current.app_secret, current.recipient_kind, current.recipient
-            ) == (config.app_id, config.app_secret, config.recipient_kind, config.recipient))
+                current.app_id, current.app_secret, current.recipient_kind, current.recipient,
+                current.natural_queries_enabled,
+            ) == (
+                config.app_id, config.app_secret, config.recipient_kind, config.recipient,
+                config.natural_queries_enabled,
+            ))
 
         async def handle(text: str, msg_id: str):
             nonlocal pending
@@ -104,13 +115,7 @@ class CommandListener:
             args = text.split(maxsplit=1)
             handler = COMMANDS.get(text)
             followup = not text.startswith("/")
-            if followup:
-                previous = turns[-1][0].split(maxsplit=1)[0] if turns else "/待办"
-                command = "/待办" if pending or previous in _TODO_COMMANDS else previous
-                question = text
-            else:
-                command = "/待办" if args[0] in _TODO_COMMANDS else args[0]
-                question = args[1] if len(args) == 2 else ""
+            question = text if followup else (args[1] if len(args) == 2 else "")
             key = (config.app_id, msg_id)
             if key in self.recent:
                 return
@@ -121,21 +126,49 @@ class CommandListener:
                 history = tuple(turns)
                 if history:
                     refresh_history_timeout()
+                pages: list[str] = []
+                commands: tuple[str, ...] = ()
+                lookup_only = followup and route_question is not None
+                if followup and route_question is not None:
+                    try:
+                        route = await asyncio.to_thread(route_question, question, history)
+                    except HTTPException as exc:
+                        pages = [str(exc.detail)]
+                    else:
+                        commands = _NATURAL_LOOKUPS.get(route.action, ())
+                        if route.action == "continue_todo" and pending is not None:
+                            commands = ("/待办",)
+                            lookup_only = False
+                        elif not commands:
+                            reply = (
+                                route.question if route.action == "clarify"
+                                else _MANUAL_REPLIES.get(route.action)
+                            )
+                            pages = [reply or "你想查哪一项待办，或哪一笔装修账目？"]
+                elif followup:
+                    previous = history[-1][0].split(maxsplit=1)[0] if history else "/待办"
+                    commands = ("/待办" if pending or previous in _TODO_COMMANDS else previous,)
+                else:
+                    commands = ("/待办" if args[0] in _TODO_COMMANDS else args[0],)
                 if handler:
                     pages = await asyncio.to_thread(
                         handler, self.database, dt.datetime.now(BEIJING),
                     )
-                elif command == "/待办" and self.todo_reply is not None:
-                    result = await asyncio.to_thread(
-                        self.todo_reply, question, f"{config.app_id}:{msg_id}", active, history,
-                        pending, followup,
-                    )
-                    pending = result.plan if isinstance(result, TodoClarification) else None
-                    pages = result.pages if isinstance(result, TodoClarification) else result
-                elif self.ledger_reply is not None:
-                    pages = [await asyncio.to_thread(self.ledger_reply, question, history)]
-                else:
-                    return
+                for command in commands if not handler else ():
+                    if command == "/待办" and self.todo_reply is not None:
+                        result = await asyncio.to_thread(
+                            self.todo_reply, question, f"{config.app_id}:{msg_id}", active, history,
+                            None if lookup_only else pending, followup,
+                        )
+                        if isinstance(result, TodoClarification):
+                            pending = result.plan
+                            pages.extend(result.pages)
+                        else:
+                            if not lookup_only:
+                                pending = None
+                            pages.extend(result)
+                    elif command == "/查账" and self.ledger_reply is not None:
+                        pages.append(await asyncio.to_thread(self.ledger_reply, question, history))
                 # 处理期间可能已关闭指令或切换目标。
                 if not pages or not active():
                     return
@@ -147,10 +180,14 @@ class CommandListener:
                     config.recipient_kind, config.recipient, msg_id,
                 )
                 # 同一绑定会话共用最近的问答，收到有效指令或发送回复后重新计时。
-                history_text = f"{command} {text}" if followup else text
-                turns.append((history_text[:650], pages[0][:650]))
+                history_text = f"{commands[0]} {text}" if followup and len(commands) == 1 else text
+                answer = pages[0]
+                if len(commands) == 2:
+                    answer = "\n".join(page[:324] for page in pages[:2])
+                turns.append((history_text[:650], answer[:650]))
                 refresh_history_timeout()
-                LOG.info("QQ 指令回复已受理，指令 %s，会话类型 %s", command, config.recipient_kind)
+                LOG.info("QQ 指令回复已受理，指令 %s，会话类型 %s",
+                         "+".join(commands) or "自然查询", config.recipient_kind)
             except PageError as exc:
                 LOG.warning("QQ 指令回复失败：%s", exc)
             except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:

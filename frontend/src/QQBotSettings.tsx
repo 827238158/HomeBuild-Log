@@ -12,6 +12,7 @@ type Settings = {
   recipient_hint: string | null
   weekly_todo_enabled: boolean
   commands_enabled: boolean
+  natural_queries_enabled: boolean
   last_push?: { slot: string; detail: string } | null
   next_push_at: string | null
 }
@@ -24,7 +25,7 @@ type Binding = {
   recipient_hint: string | null
   detail: string | null
 }
-type Section = 'credentials' | 'binding' | 'weekly' | 'commands'
+type Section = 'credentials' | 'binding' | 'weekly' | 'commands' | 'natural-queries'
 
 const endpoint = '/qq-bot'
 const targetLabel: Record<TargetKind, string> = { group: 'QQ群', private: 'QQ 私聊' }
@@ -273,10 +274,10 @@ export function QQBotSettings() {
         <h3 id="qq-bot-commands">QQ 指令</h3>
         <p className="qq-bot-muted">
           {settings.recipient_kind === 'group'
-            ? '已绑定群的成员均可 @Bot 后用 /待办 或 /查账 提问，回复在群内可见。也可以用 /待办 新增或修改事项。'
+            ? '群成员可 @Bot 后用 /代办 或 /查账 提问，回复在群内可见。用 /代办 也可新增或修改周待办。'
             : settings.recipient_kind === 'private'
-              ? '在已绑定的私聊里用 /待办 或 /查账 提问，也可以用 /待办 新增或修改事项。'
-              : '请先绑定接收目标。私聊发送 /待办，群聊需先 @Bot 再发送 /待办。'}
+              ? '在已绑定的私聊里用 /代办 或 /查账 提问。用 /代办 也可新增或修改周待办。'
+              : '绑定接收目标后即可开启。'}
         </p>
         <label className="qq-bot-toggle">
           <input type="checkbox" role="switch" checked={settings.commands_enabled}
@@ -289,9 +290,31 @@ export function QQBotSettings() {
             }} />
           <span>开启 QQ 指令</span>
         </label>
-        <p className="qq-bot-muted">智能问答会将当前问题、近期指令问答和部分查询摘要发送给已配置的 MiMo。</p>
-        <p className="qq-bot-muted">关闭指令后，周待办仍按原设置推送。</p>
         {feedback('commands')}
+        <div>
+          <label className="qq-bot-toggle">
+            <input type="checkbox" role="switch" checked={settings.natural_queries_enabled}
+              aria-describedby="qq-bot-natural-queries-help"
+              disabled={busy !== null || !bound || dirty || activeBinding || !settings.commands_enabled}
+              onChange={event => {
+                const enabled = event.target.checked
+                void run('natural-queries', async () => {
+                  setSettings(await change<Settings>('/natural-queries', 'PUT', { enabled }))
+                  return enabled ? '自然对话查询已开启。' : '自然对话查询已关闭。'
+                })
+              }} />
+            <span>开启自然对话查询</span>
+          </label>
+        </div>
+        <p className="qq-bot-muted" id="qq-bot-natural-queries-help">
+          {settings.recipient_kind === 'private'
+            ? '开启后，直接在私聊发问题，就能查待办和账目。'
+            : '开启后，在群里 @Bot 就能直接提问，例如「明天有什么安排？」或「瓷砖付了多少钱？」。'}
+          通过自然提问可查询记录，需要修改时会提示可用入口。
+        </p>
+        {feedback('natural-queries')}
+        <p className="qq-bot-muted">智能问答会将当前问题、近期问答和部分查询摘要发送给已配置的 MiMo。</p>
+        <p className="qq-bot-muted">QQ 指令是总开关，关闭后暂停指令和自然对话查询。周待办推送由上方单独设置。</p>
       </section>
     </div>}
   </section>
